@@ -135,7 +135,11 @@ async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
     );
     assert_eq!(groups.len(), 2);
     assert_eq!(
-        (groups[1].start, groups[1].count, groups[1].performance.as_deref()),
+        (
+            groups[1].start,
+            groups[1].count,
+            groups[1].performance.as_deref()
+        ),
         (2, 2, Some("1981"))
     );
     // An album with no works has no groups.

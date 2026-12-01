@@ -381,7 +381,9 @@ mod tests {
                     track_from(&t)
                 })
                 .collect();
-            let any = list.iter().any(|t| t.work.is_some() || t.grouping.is_some());
+            let any = list
+                .iter()
+                .any(|t| t.work.is_some() || t.grouping.is_some());
             let groups = work_groups(list.clone());
             assert_eq!(groups.is_empty(), !any);
             let mut at = 0;
@@ -452,13 +454,27 @@ mod tests {
             ]
         }));
         assert_eq!(page.items.len(), 1);
-        assert_eq!(page.total, 1, "an unusable count falls back to what was read");
+        assert_eq!(
+            page.total, 1,
+            "an unusable count falls back to what was read"
+        );
         let w = &page.items[0];
-        assert_eq!(w.title, "Kept[2J", "control characters never reach the screen");
+        assert_eq!(
+            w.title, "Kept[2J",
+            "control characters never reach the screen"
+        );
         assert_eq!(w.album_count, 2, "each album once, and only real ids");
-        assert_eq!(w.artwork, None, "an artwork id is digits or hex, nothing else");
+        assert_eq!(
+            w.artwork, None,
+            "an artwork id is digits or hex, nothing else"
+        );
         // Not an object, not a list: nothing.
-        for v in [json!(null), json!("x"), json!({"works_loop": "x"}), json!([])] {
+        for v in [
+            json!(null),
+            json!("x"),
+            json!({"works_loop": "x"}),
+            json!([]),
+        ] {
             assert!(works_from(&v).items.is_empty());
             assert_eq!(works_count(&v), 0);
         }

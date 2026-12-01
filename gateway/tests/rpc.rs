@@ -58,16 +58,39 @@ async fn works_reach_lms_and_their_answers_are_filtered() {
     assert!(row.get("favorites_url").is_none(), "{row}");
     for cmd in [
         json!(["albums", 0, 500, "tags:lyaaSSj", "work_id:2"]),
-        json!(["titles", 0, 500, "tags:adtlcbh1", "sort:tracknum", "album_id:3", "work_id:2"]),
+        json!([
+            "titles",
+            0,
+            500,
+            "tags:adtlcbh1",
+            "sort:tracknum",
+            "album_id:3",
+            "work_id:2"
+        ]),
     ] {
-        assert_eq!(h.rpc(&h.tok_a, "", cmd.clone()).await.status(), S::OK, "{cmd}");
+        assert_eq!(
+            h.rpc(&h.tok_a, "", cmd.clone()).await.status(),
+            S::OK,
+            "{cmd}"
+        );
     }
     assert_eq!(
         h.lms.rpc_calls(),
         vec![
             json!(["", ["works", "0", "100", "artist_id:7", "role_id:COMPOSER"]]),
             json!(["", ["albums", "0", "500", "tags:lyaaSSj", "work_id:2"]]),
-            json!(["", ["titles", "0", "500", "tags:adtlcbh1", "sort:tracknum", "album_id:3", "work_id:2"]]),
+            json!([
+                "",
+                [
+                    "titles",
+                    "0",
+                    "500",
+                    "tags:adtlcbh1",
+                    "sort:tracknum",
+                    "album_id:3",
+                    "work_id:2"
+                ]
+            ]),
         ]
     );
     // Clients learn that this gateway lets the works queries through.
@@ -93,10 +116,19 @@ async fn refused_work_parameters_never_reach_lms() {
         ("", json!(["works", 0, 100, "work_id:-1"])),
         ("", json!(["works", 0, 100, "sort:sql=works.id"])),
         ("", json!(["albums", 0, 500, "work_id:-1"])),
-        ("", json!(["titles", 0, 500, "work_id:2", "performance:1955"])),
-        ("", json!(["titles", 0, 500, "work_id:2", "sort:sql=tracks.id;--"])),
+        (
+            "",
+            json!(["titles", 0, 500, "work_id:2", "performance:1955"]),
+        ),
+        (
+            "",
+            json!(["titles", 0, 500, "work_id:2", "sort:sql=tracks.id;--"]),
+        ),
         ("", json!(["titles", 0, 500, "ignore_work_tracks:1"])),
-        (mine.as_str(), json!(["playlistcontrol", "cmd:load", "work_id:2"])),
+        (
+            mine.as_str(),
+            json!(["playlistcontrol", "cmd:load", "work_id:2"]),
+        ),
     ];
     for (player, cmd) in cases {
         let r = h.rpc(&h.tok_a, player, cmd.clone()).await;

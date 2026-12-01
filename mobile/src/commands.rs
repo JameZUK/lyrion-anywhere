@@ -1215,10 +1215,18 @@ mod tests {
     /// checked ids only.
     #[test]
     fn works_commands_carry_ids_and_a_search_term_only() {
-        assert_eq!(works_count(None).unwrap(), vec![json!("works"), json!(0), json!(1)]);
+        assert_eq!(
+            works_count(None).unwrap(),
+            vec![json!("works"), json!(0), json!(1)]
+        );
         assert_eq!(
             works_count(Some("1a2b3c4d")).unwrap(),
-            vec![json!("works"), json!(0), json!(1), json!("library_id:1a2b3c4d")]
+            vec![
+                json!("works"),
+                json!(0),
+                json!(1),
+                json!("library_id:1a2b3c4d")
+            ]
         );
         assert_eq!(
             works(
@@ -1292,7 +1300,12 @@ mod tests {
             assert!(work_recordings(12, Some(bad)).is_err(), "{bad}");
         }
         // The tags asked for are letters and digits, as the gateway requires.
-        for tags in [STATUS_TAGS, QUEUE_LIST_TAGS, ALBUM_TRACK_TAGS, RECORDING_TAGS] {
+        for tags in [
+            STATUS_TAGS,
+            QUEUE_LIST_TAGS,
+            ALBUM_TRACK_TAGS,
+            RECORDING_TAGS,
+        ] {
             let t = tags.strip_prefix("tags:").unwrap();
             assert!(t.bytes().all(|b| b.is_ascii_alphanumeric()), "{tags}");
         }
