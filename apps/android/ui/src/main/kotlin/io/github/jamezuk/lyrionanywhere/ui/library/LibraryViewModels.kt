@@ -23,6 +23,11 @@ import io.github.jamezuk.lyrionanywhere.core.Station
 import io.github.jamezuk.lyrionanywhere.core.StationBatch
 import io.github.jamezuk.lyrionanywhere.core.StationSpec
 import io.github.jamezuk.lyrionanywhere.core.Track
+import io.github.jamezuk.lyrionanywhere.core.TrackGroup
+import io.github.jamezuk.lyrionanywhere.data.WorkRules
+import io.github.jamezuk.lyrionanywhere.data.drawableGroups
+import io.github.jamezuk.lyrionanywhere.data.groupTrackIds
+import io.github.jamezuk.lyrionanywhere.data.headed
 import io.github.jamezuk.lyrionanywhere.data.ApiResult
 import io.github.jamezuk.lyrionanywhere.data.AppError
 import io.github.jamezuk.lyrionanywhere.data.FilterLimits
@@ -113,7 +118,7 @@ abstract class PagedViewModel<T> : ViewModel() {
     }
 }
 
-private fun <T, R> ApiResult<T>.page(items: (T) -> List<R>, total: (T) -> UInt): ApiResult<Pair<List<R>, Int>> =
+internal fun <T, R> ApiResult<T>.page(items: (T) -> List<R>, total: (T) -> UInt): ApiResult<Pair<List<R>, Int>> =
     when (this) {
         is ApiResult.Ok -> ApiResult.Ok(items(value) to total(value).toInt())
         is ApiResult.Err -> this
@@ -368,16 +373,69 @@ class GenreNameViewModel(library: LibraryRepository, genreId: Long) :
 /** One disc of an album (all tracks, for a single-disc album). */
 data class Disc(val number: Int?, val tracks: List<Track>)
 
-/** The album page: the album, its tracks by disc, and its details. */
-data class AlbumDetail(val album: Album?, val tracks: List<Track>) {
+/**
+ * The album page: the album, its tracks by disc, and its details. [groups] are its tracks'
+ * works and groupings (issue #56, from the shared rule); empty for an album that has none,
+ * which is shown exactly as before.
+ */
+data class AlbumDetail(val album: Album?, val tracks: List<Track>, val groups: List<TrackGroup> = emptyList()) {
     /** Discs, in order; one unnumbered disc unless the album has several. */
     val discs: List<Disc>
+        get() = discIndices().map { (n, idx) -> Disc(n, idx.map(tracks::get)) }
+
+    /** Each disc's number (null: the one unnumbered disc) and the indices of its tracks in [tracks]. */
+    private fun discIndices(): List<Pair<Int?, List<Int>>> {
+        val numbers = tracks.mapNotNull { it.discNumber?.toInt() }.toSet()
+        val many = numbers.size > 1 || tracks.any { (it.discCount?.toInt() ?: 1) > 1 } && numbers.isNotEmpty()
+        if (!many) return listOf(null to tracks.indices.toList())
+        return tracks.indices.groupBy { tracks[it].discNumber?.toInt() ?: 1 }.toSortedMap().map { (n, idx) -> n to idx }
+    }
+
+    /**
+     * The track list as the page draws it: disc headings, the groups' headings (again at the
+     * top of a disc that carries on a group from the one before), a line where a plain run
+     * follows a headed group, and the tracks. Without groups: discs and tracks, as always.
+     */
+    val rows: List<AlbumRow>
         get() {
-            val numbers = tracks.mapNotNull { it.discNumber?.toInt() }.toSet()
-            val many = numbers.size > 1 || tracks.any { (it.discCount?.toInt() ?: 1) > 1 } && numbers.isNotEmpty()
-            if (!many) return listOf(Disc(null, tracks))
-            return tracks.groupBy { it.discNumber?.toInt() ?: 1 }.toSortedMap().map { (n, t) -> Disc(n, t) }
+            val drawn = drawableGroups(groups, tracks.size)
+            val groupAt = IntArray(tracks.size) { -1 }
+            drawn.forEachIndexed { g, grp ->
+                val start = grp.start.toInt()
+                for (i in start until start + grp.count.toInt()) groupAt[i] = g
+            }
+            val out = ArrayList<AlbumRow>(tracks.size + drawn.size + 4)
+            for ((number, indices) in discIndices()) {
+                if (number != null) out += AlbumRow.DiscHeading(number)
+                var previous = -1
+                var first = true
+                for (i in indices) {
+                    val g = groupAt[i]
+                    if (g >= 0 && (first || g != previous)) {
+                        val grp = drawn[g]
+                        when {
+                            grp.headed -> out += AlbumRow.GroupHeading(grp, g, continued = i != grp.start.toInt(), at = i)
+                            !first && previous >= 0 && drawn[previous].headed -> out += AlbumRow.Break(i)
+                        }
+                    }
+                    previous = g
+                    first = false
+                    out += AlbumRow.TrackItem(tracks[i], i)
+                }
+            }
+            return out
         }
+
+    /**
+     * Where [rows] shows the start of [workId]'s group (of [performance], when given and
+     * found), for opening the album at a recording; null when the album has no such group.
+     */
+    fun rowOfWork(workId: Long, performance: String?): Int? {
+        val headings = rows.withIndex().filter { (_, r) -> r is AlbumRow.GroupHeading && !r.continued && r.group.workId == workId }
+        val wanted = performance?.trim().orEmpty()
+        return (headings.firstOrNull { (_, r) -> ((r as AlbumRow.GroupHeading).group.performance?.trim().orEmpty()) == wanted } ?: headings.firstOrNull())
+            ?.index
+    }
 
     val genres: List<String> get() = tracks.mapNotNull { it.genre }.distinct()
 
@@ -389,11 +447,44 @@ data class AlbumDetail(val album: Album?, val tracks: List<Track>) {
     val variousArtists: Boolean get() = tracks.mapNotNull { it.artist }.distinct().size > 1
 
     val year: Int? get() = album?.year ?: tracks.firstNotNullOfOrNull { it.year }
+
+    /** The library track ids of [group], in order (what its Play, Play next and Add to queue send). */
+    fun trackIds(group: TrackGroup): List<Long> = groupTrackIds(tracks, group)
+}
+
+/** One row of the album page's track list ([AlbumDetail.rows]). */
+sealed interface AlbumRow {
+    /** A stable, unique key for the list. */
+    val key: String
+
+    data class DiscHeading(val number: Int) : AlbumRow {
+        override val key: String get() = "disc-$number"
+    }
+
+    /**
+     * A group's heading: its work (or grouping), composer and performance. [index] is the
+     * group's place in the album's groups; [at] the track it is shown above; [continued]:
+     * the group began on an earlier disc.
+     */
+    data class GroupHeading(val group: TrackGroup, val index: Int, val continued: Boolean, val at: Int) : AlbumRow {
+        override val key: String get() = "group-$index-$at"
+    }
+
+    /** A plain run after a headed group starts here (a line, so it doesn't read as part of it). */
+    data class Break(val at: Int) : AlbumRow {
+        override val key: String get() = "break-$at"
+    }
+
+    data class TrackItem(val track: Track, val index: Int) : AlbumRow {
+        override val key: String get() = "track-$index"
+    }
 }
 
 class AlbumViewModel(
     private val library: LibraryRepository,
     private val albumId: Long,
+    /** How the tracks fall into works and groupings (the Rust core's rule; a double in tests). */
+    private val works: WorkRules,
 ) : ViewModel() {
     private val _state = MutableStateFlow<Loadable<AlbumDetail>>(Loadable.Loading)
     val state: StateFlow<Loadable<AlbumDetail>> = _state.asStateFlow()
@@ -420,7 +511,12 @@ class AlbumViewModel(
             _state.value = when {
                 a is ApiResult.Err -> Loadable.Failed(a.error)
                 t is ApiResult.Err -> Loadable.Failed(t.error)
-                else -> Loadable.Ready(AlbumDetail((a as ApiResult.Ok).value, (t as ApiResult.Ok).value))
+                else -> {
+                    val list = (t as ApiResult.Ok).value
+                    // A failure of the rule is no groups: the album as it always was.
+                    val groups = runCatching { works.groups(list) }.getOrDefault(emptyList())
+                    Loadable.Ready(AlbumDetail((a as ApiResult.Ok).value, list, drawableGroups(groups, list.size)))
+                }
             }
         }
     }

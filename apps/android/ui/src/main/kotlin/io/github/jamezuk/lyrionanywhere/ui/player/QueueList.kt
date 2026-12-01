@@ -339,6 +339,8 @@ private fun QueueRow(
                     onClick = { actions.onJump(index) },
                     highlighted = index == currentIndex,
                     showArt = true,
+                    // A track of a work (issue #56): the work's title before the artist.
+                    showWork = true,
                     onMore = { menu = true }.takeIf { editable },
                     enabled = playable,
                     badge = if (shownMark(mark, gate) != QueueMark.NONE) {

@@ -895,10 +895,20 @@ private fun NowPlayingControls(
     val lyrics = state.lyrics?.takeIf { track?.id != null && state.lyricsTrackId == track.id }
     // The playing lyric line, updated as each line starts (not on the once-a-second tick).
     val lyricLine = rememberLyricLine(lyrics, state, clock)
+    // A track of a work (issue #56): the work above the title (the movement), the composer,
+    // and who performs it. Any other track: as always.
+    val work = remember(track, actions.workOf) { track?.let { t -> runCatching { actions.workOf(t) }.getOrNull() } }
     Column(modifier.testTag("now-playing-controls"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         NowPlayingMeta(
             title = track?.title ?: stringResource(R.string.nothing_playing),
-            subtitle = listOfNotNull(track?.artist, track?.album).joinToString(" · "),
+            subtitle = if (work != null) {
+                work.composer?.takeIf { it.isNotBlank() } ?: track?.album.orEmpty()
+            } else {
+                listOfNotNull(track?.artist, track?.album).joinToString(" · ")
+            },
+            work = work?.work,
+            onWork = work?.workId?.let { id -> actions.onWork?.let { open -> { open(id, work.work) } } },
+            performers = work?.performers?.filter { it.isNotBlank() }?.joinToString(", ")?.takeIf { it.isNotEmpty() },
             rating = if ((track?.id ?: 0) > 0 && !state.downloads) {
                 { RatingToggle(state.rating, state.ratingStyle, state.ratingFailed, actions.onRate, onRate) }
             } else {
@@ -1222,6 +1232,13 @@ data class NowPlayingActions(
     val onCarMode: (() -> Unit)? = null,
     /** Stop the downloads playing on this phone (Wave 3.5: downloads use this screen); null: not offered. */
     val onStop: (() -> Unit)? = null,
+    /**
+     * What Now playing shows for a track of a work (issue #56: the shared rule, a seam for
+     * tests); null for any other track, which is shown as before.
+     */
+    val workOf: (Track) -> io.github.jamezuk.lyrionanywhere.core.WorkCredits? = { null },
+    /** Open a work's page (id, title); null while works can't be browsed (the work isn't a link). */
+    val onWork: ((Long, String) -> Unit)? = null,
 )
 
 /**

@@ -176,6 +176,16 @@ import io.github.jamezuk.lyrionanywhere.ui.library.LibraryArtistsViewModel
 import io.github.jamezuk.lyrionanywhere.ui.library.AlbumBrowser
 import io.github.jamezuk.lyrionanywhere.ui.library.ArtistBrowser
 import io.github.jamezuk.lyrionanywhere.ui.library.ContributorViewModel
+import io.github.jamezuk.lyrionanywhere.ui.library.ComposerWorksViewModel
+import io.github.jamezuk.lyrionanywhere.ui.library.WorkActions
+import io.github.jamezuk.lyrionanywhere.ui.library.WorkMessage
+import io.github.jamezuk.lyrionanywhere.ui.library.WorkScreen
+import io.github.jamezuk.lyrionanywhere.ui.library.WorkViewModel
+import io.github.jamezuk.lyrionanywhere.ui.library.WorksAvailabilityViewModel
+import io.github.jamezuk.lyrionanywhere.ui.library.WorksScreen
+import io.github.jamezuk.lyrionanywhere.ui.library.WorksSection
+import io.github.jamezuk.lyrionanywhere.ui.library.WorksViewModel
+import io.github.jamezuk.lyrionanywhere.data.RustWorkRules
 import io.github.jamezuk.lyrionanywhere.ui.library.PagedState
 import io.github.jamezuk.lyrionanywhere.ui.library.roleLabel
 import io.github.jamezuk.lyrionanywhere.ui.offline.OfflineLibraryScreen
@@ -323,7 +333,16 @@ const val ALBUMS_RANDOM = "RANDOM"
 
 @Serializable data class AlarmsRoute(val player: String, val name: String)
 
-@Serializable data class AlbumRoute(val id: Long)
+/**
+ * An album. Opened from a recording on a work's page (issue #56), [workId] (0: none) and
+ * [performance] ("" : none) say which group to start at.
+ */
+@Serializable data class AlbumRoute(val id: Long, val workId: Long = 0, val performance: String = "")
+
+/** Classical works (issue #56): all works, and one work's page ([title] shown until it loads). */
+@Serializable data object WorksRoute
+
+@Serializable data class WorkRoute(val id: Long, val title: String = "")
 
 @Serializable data class ArtistRoute(val id: Long, val name: String)
 
@@ -483,6 +502,10 @@ fun MainScreen(
     val libraryId = container.libraries.chosen
     val libraries by container.libraries.available.collectAsStateWithLifecycle()
     val chosenLibrary by libraryId.collectAsStateWithLifecycle(null)
+    // Classical works (issue #56): offered only when the server has them and this library
+    // holds some; work titles are links only then.
+    val worksVm = viewModel(key = "works-${signedIn.who.device.id}") { WorksAvailabilityViewModel(container.library, libraryId) }
+    val works by worksVm.state.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     val res = LocalResources.current
@@ -569,8 +592,14 @@ fun MainScreen(
     }
 
     // Album, artist and playlist pages: full screen, or beside their list on wide windows.
-    val albumPage: @Composable (Long) -> Unit = { albumId ->
-        val vm = viewModel(key = "album-$albumId") { AlbumViewModel(container.library, albumId) }
+    val openWork: ((Long, String) -> Unit)? = if (works.available) {
+        { id, title -> nav.navigate(WorkRoute(id, title)) }
+    } else {
+        null
+    }
+    // An album; a recording opened from its work's page starts at that work ([focusWork], [focusPerformance]).
+    val albumPage: @Composable (Long, Long?, String?) -> Unit = { albumId, focusWork, focusPerformance ->
+        val vm = viewModel(key = "album-$albumId") { AlbumViewModel(container.library, albumId, RustWorkRules) }
         val ui by vm.state.collectAsStateWithLifecycle()
         val review by vm.review.collectAsStateWithLifecycle()
         val discovery = remember(albumId) {
@@ -602,14 +631,23 @@ fun MainScreen(
                 onStartRadio = discovery::startRadio,
                 onSimilar = discovery::play,
                 onQueueTrack = { t, placement -> t.id?.let { player.enqueue(Selection.Track(it), placement) } },
+                // A work or grouping on the album: exactly its tracks, by id (issue #56).
+                onPlayGroup = { g, placement ->
+                    (ui as? Loadable.Ready)?.value?.trackIds(g)?.let { player.enqueueTracks(it, placement) }
+                },
+                onWork = openWork,
             ),
             review = review,
+            focusWork = focusWork,
+            focusPerformance = focusPerformance,
         )
     }
     val artistPage: @Composable (Long, String) -> Unit = { artistId, name ->
         val vm = viewModel(key = "artist-$artistId") { ArtistViewModel(container.library, artistId) }
         val ui by vm.state.collectAsStateWithLifecycle()
         val info by vm.info.collectAsStateWithLifecycle()
+        val composerVm = viewModel(key = "composer-works-$artistId") { ComposerWorksViewModel(container.library, artistId, worksVm.state) }
+        val composerWorks by composerVm.works.collectAsStateWithLifecycle()
         ArtistScreen(
             id = artistId,
             name = name,
@@ -623,6 +661,8 @@ fun MainScreen(
                 onRole = { role -> nav.navigate(ContributorRoute(artistId, name, role.name)) },
             ),
             info = info,
+            works = composerWorks,
+            onWork = { nav.navigate(WorkRoute(it.id, it.title)) },
         )
     }
     val playlistPage: @Composable (Long, String) -> Unit = { playlistId, name ->
@@ -976,12 +1016,59 @@ fun MainScreen(
                     }
                 }
                 composable<LibraryRoute> {
+                    // Works may have appeared (or gone) since: ask again when the page shows.
+                    LaunchedEffect(worksVm) { worksVm.refresh() }
                     Screen(title = stringResource(R.string.nav_library)) {
                         LibraryScreen(
                             libraries = libraries,
                             chosenLibrary = chosenLibrary,
                             onChooseLibrary = { id -> scope.launch { container.libraries.choose(id) } },
                             onOpen = { d -> nav.openLibrary(d) },
+                            showWorks = works.available,
+                        )
+                    }
+                }
+                composable<WorksRoute> {
+                    val vm = viewModel(key = "works-list") { WorksViewModel(container.library, libraryId) }
+                    val ui by vm.state.collectAsStateWithLifecycle()
+                    val query by vm.query.collectAsStateWithLifecycle()
+                    Screen(title = stringResource(R.string.lib_works), onBack = { nav.popBackStack() }) {
+                        WorksScreen(
+                            ui,
+                            query = query,
+                            onQuery = vm::onQueryChange,
+                            onWork = { nav.navigate(WorkRoute(it.id, it.title)) },
+                            onLoadMore = vm::loadMore,
+                        )
+                    }
+                }
+                composable<WorkRoute> { entry ->
+                    val route = entry.toRoute<WorkRoute>()
+                    val vm = viewModel(key = "work-${route.id}") {
+                        WorkViewModel(container.library, route.id, chosenLibrary, player::enqueueTracks)
+                    }
+                    val ui by vm.state.collectAsStateWithLifecycle()
+                    LaunchedEffect(vm) {
+                        vm.messages.collect { m ->
+                            snackbar.showSnackbar(
+                                when (m) {
+                                    is WorkMessage.Failed -> errorText(res, m.error)
+                                    WorkMessage.NothingToPlay -> res.getString(R.string.work_nothing_to_play)
+                                },
+                            )
+                        }
+                    }
+                    val title = (ui as? Loadable.Ready)?.value?.work?.title ?: route.title
+                    Screen(title = title.ifBlank { stringResource(R.string.kind_work) }, onBack = { nav.popBackStack() }) {
+                        WorkScreen(
+                            ui,
+                            WorkActions(
+                                onRetry = vm::load,
+                                onAlbum = { r -> nav.navigate(AlbumRoute(r.albumId, route.id, r.performance.orEmpty())) },
+                                onPlay = vm::playRecording,
+                                onComposer = { id, name -> nav.navigate(ContributorRoute(id, name, ArtistRole.COMPOSER.name)) },
+                            ),
+                            title = route.title,
                         )
                     }
                 }
@@ -1089,6 +1176,10 @@ fun MainScreen(
                     val role = ArtistRole.entries.firstOrNull { it.name == route.role } ?: ArtistRole.ARTIST
                     val vm = viewModel(key = "contributor-${route.id}-$role") { ContributorViewModel(container.library, route.id, role) }
                     val ui by vm.state.collectAsStateWithLifecycle()
+                    // Their page as composer: their works too (issue #56).
+                    val composerVm = viewModel(key = "composer-works-${route.id}") { ComposerWorksViewModel(container.library, route.id, worksVm.state) }
+                    val composerWorks by composerVm.works.collectAsStateWithLifecycle()
+                    val shownWorks = if (role == ArtistRole.COMPOSER) composerWorks else emptyList()
                     val title = stringResource(R.string.contributor_title, route.name, roleLabel(role))
                     Screen(title = title, onBack = { nav.popBackStack() }) {
                         when (val s = ui) {
@@ -1101,8 +1192,11 @@ fun MainScreen(
                                 onMore = openMore,
                                 empty = stringResource(R.string.no_albums_role),
                                 header = {
-                                    TextButton(onClick = { nav.navigate(ArtistRoute(route.id, route.name)) }) {
-                                        Text(stringResource(R.string.open_artist))
+                                    androidx.compose.foundation.layout.Column {
+                                        TextButton(onClick = { nav.navigate(ArtistRoute(route.id, route.name)) }) {
+                                            Text(stringResource(R.string.open_artist))
+                                        }
+                                        WorksSection(shownWorks, onWork = { nav.navigate(WorkRoute(it.id, it.title)) })
                                     }
                                 },
                             )
@@ -1151,7 +1245,7 @@ fun MainScreen(
                             if (LocalWindowLayout.current.listDetail) {
                                 ListDetail(
                                     list = { browser { chosen = it.id } },
-                                    detail = chosen?.let { id -> { albumPage(id) } },
+                                    detail = chosen?.let { id -> { albumPage(id, null, null) } },
                                     placeholder = { EmptyState(stringResource(R.string.choose_album)) },
                                 )
                             } else {
@@ -1518,7 +1612,7 @@ fun MainScreen(
                 composable<AlbumRoute> { entry ->
                     val route = entry.toRoute<AlbumRoute>()
                     Screen(title = stringResource(R.string.title_album), onBack = { nav.popBackStack() }) {
-                        albumPage(route.id)
+                        albumPage(route.id, route.workId.takeIf { it > 0 }, route.performance.ifEmpty { null })
                     }
                 }
                 composable<ArtistRoute> { entry ->
@@ -1583,6 +1677,9 @@ fun MainScreen(
                             onCredit = { c -> c.artistId?.let { id -> nav.navigate(ContributorRoute(id, c.name, c.role.name)) } },
                             onRooms = { nav.navigate(RoomsRoute) },
                             onCarMode = car::openByHand,
+                            // A track of a work (issue #56): the shared rule's credits.
+                            workOf = RustWorkRules::credits,
+                            onWork = openWork,
                         ),
                     )
                 }
@@ -1930,6 +2027,7 @@ private fun NavHostController.openLibrary(d: LibraryDestination) = navigate(
         LibraryDestination.APPS -> AppsRoute
         LibraryDestination.DOWNLOADS -> DownloadedRoute
         LibraryDestination.FILTERS -> SmartPlaylistsRoute
+        LibraryDestination.WORKS -> WorksRoute
     },
 )
 

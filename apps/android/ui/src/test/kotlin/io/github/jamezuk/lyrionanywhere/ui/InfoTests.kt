@@ -62,21 +62,21 @@ class InfoViewModelTest : MainDispatcherTest() {
         val artist = ArtistViewModel(library, 3)
         assertTrue(artist.state.value is Loadable.Ready)
         assertNull(artist.info.value)
-        val album = AlbumViewModel(library, 7)
+        val album = AlbumViewModel(library, 7, KotlinWorkRules)
         assertTrue(album.state.value is Loadable.Ready)
         assertNull(album.review.value)
         library.infoFail = AppError.RateLimited(5)
-        assertNull(AlbumViewModel(library, 8).review.value)
+        assertNull(AlbumViewModel(library, 8, KotlinWorkRules).review.value)
     }
 
     @Test
     fun theAlbumPageLoadsItsReview() = runTest(dispatcher) {
         val library = FakeLibrary().apply { albumInfo = AlbumInfo("A fine record.") }
-        val vm = AlbumViewModel(library, 7)
+        val vm = AlbumViewModel(library, 7, KotlinWorkRules)
         assertEquals("A fine record.", vm.review.value)
         assertEquals(listOf("album 7"), library.infoCalls)
         library.albumInfo = AlbumInfo("   ")
-        assertNull(AlbumViewModel(library, 8).review.value)
+        assertNull(AlbumViewModel(library, 8, KotlinWorkRules).review.value)
     }
 }
 

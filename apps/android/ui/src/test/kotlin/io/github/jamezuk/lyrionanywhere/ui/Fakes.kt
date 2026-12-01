@@ -470,6 +470,9 @@ class FakePlayers : PlayersRepository {
         return r
     }
 
+    /** A list of library tracks replacing the queue (a work's or a recording's tracks, by id). */
+    override suspend fun loadTrackList(player: String, ids: List<Long>, start: Int) = cmd("load $ids from $start $player")
+
     /** Removals take the entry out of [queueTracks] and shorten the status's queue. */
     var liveQueue = false
 
