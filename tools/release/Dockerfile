@@ -4,7 +4,7 @@
 #
 # Base images are pinned by digest (tag kept for reading); Dependabot proposes updates.
 
-FROM rust:1.98-alpine3.22@sha256:a1796ca6fa216d6727b5f61c69e4c665b120b1a4dcb969639e2f25f1ed309456 AS build
+FROM rust:1.99-alpine3.22@sha256:9a744dc47d1ac2a7d17fc3cedfc8b4928b1696dfcba3274ab25bfb40988a9ff0 AS build
 RUN apk add --no-cache musl-dev zig=0.14.1-r0 \
  && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
       armv7-unknown-linux-musleabihf wasm32-unknown-unknown \
