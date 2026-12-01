@@ -50,6 +50,33 @@ pub fn list_load_commands(ids: &[i64], start: u32) -> Result<Vec<commands::Comma
     Ok(out)
 }
 
+/// The commands that put library tracks `ids` on a queue, in order, as `placement` says
+/// (a work on an album, a recording of a work: issue #56): replace the queue and start at
+/// the first, put them right after the current track, or add them at the end. LMS puts
+/// each inserted list straight after the current track, so for Play next the last list
+/// goes first. As the web app's `placeTracks`.
+pub fn list_place_commands(
+    ids: &[i64],
+    placement: Placement,
+) -> Result<Vec<commands::Command>, ApiError> {
+    if ids.is_empty() || ids.len() > MAX_LIST_LOAD {
+        return Err(ApiError::invalid("bad track list"));
+    }
+    let chunks = commands::chunk_ids(ids, commands::ID_LIST_MAX);
+    match placement {
+        Placement::PlayNow => list_load_commands(ids, 0),
+        Placement::AddToQueue => chunks
+            .iter()
+            .map(|c| commands::load_tracks(c, true, None))
+            .collect(),
+        Placement::PlayNext => chunks
+            .iter()
+            .rev()
+            .map(|c| commands::insert_tracks(c))
+            .collect(),
+    }
+}
+
 /// One room's status for the Rooms view, or why it couldn't be read.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct RoomStatus {
@@ -479,6 +506,22 @@ impl Players {
         Ok(())
     }
 
+    /// Play exactly these library tracks, in order: now (replacing the queue), next, or
+    /// at the end. A list is one command (several only when it is very long; see
+    /// [`list_place_commands`]), so a work goes on the queue whole or not at all.
+    pub async fn enqueue_tracks(
+        &self,
+        player: String,
+        ids: Vec<i64>,
+        placement: Placement,
+    ) -> Result<(), ApiError> {
+        let player = commands::player_id(&player)?;
+        for c in list_place_commands(&ids, placement)? {
+            self.run(&player, c).await?;
+        }
+        Ok(())
+    }
+
     /// Play a favourite (a station, track or app item) now, next, or at the end.
     pub async fn play_favourite(
         &self,
@@ -557,6 +600,75 @@ mod tests {
         let many = vec![1i64; MAX_LIST_LOAD + 1];
         assert!(list_load_commands(&many, 0).is_err());
         assert!(list_load_commands(&vec![1i64; MAX_LIST_LOAD], 0).is_ok());
+    }
+
+    /// A work or a recording goes on the queue as one list (issue #56), as the web app's
+    /// `placeTracks` does it.
+    #[test]
+    fn a_list_is_placed_now_next_or_at_the_end() {
+        let cmd = |c: &commands::Command| {
+            c.iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let now = list_place_commands(&[11, 12, 13], Placement::PlayNow).unwrap();
+        assert_eq!(now.len(), 1);
+        assert_eq!(
+            cmd(&now[0]),
+            [
+                "playlistcontrol",
+                "cmd:load",
+                "track_id:11,12,13",
+                "play_index:0"
+            ]
+        );
+        let next = list_place_commands(&[11, 12, 13], Placement::PlayNext).unwrap();
+        assert_eq!(next.len(), 1, "one command: all of it or none");
+        assert_eq!(
+            cmd(&next[0]),
+            ["playlistcontrol", "cmd:insert", "track_id:11,12,13"]
+        );
+        let add = list_place_commands(&[11, 12, 13], Placement::AddToQueue).unwrap();
+        assert_eq!(
+            cmd(&add[0]),
+            ["playlistcontrol", "cmd:add", "track_id:11,12,13"]
+        );
+
+        // A list too long for one command: added in order, inserted last part first (LMS
+        // puts each inserted list straight after the current track).
+        let ids: Vec<i64> = (100_000..100_100).collect();
+        let parts = commands::chunk_ids(&ids, commands::ID_LIST_MAX);
+        assert!(parts.len() > 1);
+        let list = |p: &Vec<i64>| {
+            format!(
+                "track_id:{}",
+                p.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+            )
+        };
+        let add = list_place_commands(&ids, Placement::AddToQueue).unwrap();
+        assert_eq!(
+            add.iter().map(|c| cmd(c)[2].clone()).collect::<Vec<_>>(),
+            parts.iter().map(list).collect::<Vec<_>>()
+        );
+        let next = list_place_commands(&ids, Placement::PlayNext).unwrap();
+        assert_eq!(
+            next.iter().map(|c| cmd(c)[2].clone()).collect::<Vec<_>>(),
+            parts.iter().rev().map(list).collect::<Vec<_>>()
+        );
+        assert!(next.iter().all(|c| cmd(c)[1] == "cmd:insert"));
+
+        // Nothing is sent for a list that is empty, too long, or holds something that is
+        // not an id.
+        for placement in [
+            Placement::PlayNow,
+            Placement::PlayNext,
+            Placement::AddToQueue,
+        ] {
+            assert!(list_place_commands(&[], placement).is_err());
+            assert!(list_place_commands(&[1, 0, 3], placement).is_err());
+            assert!(list_place_commands(&[1, -1], placement).is_err());
+            assert!(list_place_commands(&vec![7; MAX_LIST_LOAD + 1], placement).is_err());
+        }
     }
 
     #[test]

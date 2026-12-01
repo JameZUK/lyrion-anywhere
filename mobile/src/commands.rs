@@ -863,6 +863,22 @@ pub const ID_LIST_MAX: usize = 200;
 /// Replace the queue with these library tracks (`play_index` starting there), or append
 /// them. Every id is checked, and the list must fit [`ID_LIST_MAX`] (see [`chunk_ids`]).
 pub fn load_tracks(ids: &[i64], add: bool, play_index: Option<u32>) -> Result<Command, ApiError> {
+    let mut c = track_list(ids, if add { "cmd:add" } else { "cmd:load" })?;
+    if let (false, Some(i)) = (add, play_index) {
+        c.push(json!(format!("play_index:{i}")));
+    }
+    Ok(c)
+}
+
+/// Put these library tracks, in order, right after the current track ("Play next"). The
+/// same checks as [`load_tracks`].
+pub fn insert_tracks(ids: &[i64]) -> Result<Command, ApiError> {
+    track_list(ids, "cmd:insert")
+}
+
+/// `playlistcontrol <verb> track_id:<ids>`: every id checked, the list within
+/// [`ID_LIST_MAX`].
+fn track_list(ids: &[i64], verb: &str) -> Result<Command, ApiError> {
     let list = ids
         .iter()
         .map(|v| id(*v).map(|v| v.to_string()))
@@ -871,15 +887,11 @@ pub fn load_tracks(ids: &[i64], add: bool, play_index: Option<u32>) -> Result<Co
     if list.is_empty() || list.len() > ID_LIST_MAX {
         return Err(ApiError::invalid("bad track list"));
     }
-    let mut c = vec![
+    Ok(vec![
         json!("playlistcontrol"),
-        json!(if add { "cmd:add" } else { "cmd:load" }),
+        json!(verb),
         json!(format!("track_id:{list}")),
-    ];
-    if let (false, Some(i)) = (add, play_index) {
-        c.push(json!(format!("play_index:{i}")));
-    }
-    Ok(c)
+    ])
 }
 
 /// Split ids, in order, into lists whose comma-separated form fits `max` characters.

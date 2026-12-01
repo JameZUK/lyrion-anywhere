@@ -123,6 +123,12 @@ jobs:
           WEB: web/app/build
           PLAYWRIGHT_DIR: web/e2e/node_modules/playwright
         run: node web/app/tests/e2e/history.mjs
+      - name: Classical works in a real browser (Works, a work's recordings, album groups, Now playing)
+        env:
+          GATEWAY: target/debug/anywhere-gateway
+          WEB: web/app/build
+          PLAYWRIGHT_DIR: web/e2e/node_modules/playwright
+        run: node web/app/tests/e2e/works.mjs
 
   android:
     runs-on: ubuntu-latest

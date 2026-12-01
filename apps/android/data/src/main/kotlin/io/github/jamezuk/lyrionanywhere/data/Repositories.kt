@@ -249,6 +249,14 @@ interface PlayersRepository {
     suspend fun loadTrackList(player: String, ids: List<Long>, start: Int): ApiResult<Unit> =
         ApiResult.Err(AppError.InvalidInput("not available"))
 
+    /**
+     * Put library tracks [ids], in order, on the queue: now (replacing it), next, or at the
+     * end (a work on an album, a recording of a work). One command carries the whole list
+     * (several only when it is very long), so a work goes on whole or not at all.
+     */
+    suspend fun enqueueTracks(player: String, ids: List<Long>, placement: Placement): ApiResult<Unit> =
+        ApiResult.Err(AppError.InvalidInput("not available"))
+
     /** Take the queue entry at [index] out. */
     suspend fun removeFromQueue(player: String, index: Int): ApiResult<Unit>
 
@@ -572,6 +580,9 @@ class RustPlayersRepository(
 
     override suspend fun loadTrackList(player: String, ids: List<Long>, start: Int) =
         withPlayers { it.loadTrackList(player, ids, start.u()) }
+
+    override suspend fun enqueueTracks(player: String, ids: List<Long>, placement: Placement) =
+        withPlayers { it.enqueueTracks(player, ids, placement) }
 
     override suspend fun transfer(source: String, target: String, onStage: (TransferStage) -> Unit) =
         withPlayers {

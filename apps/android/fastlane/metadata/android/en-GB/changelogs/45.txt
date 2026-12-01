@@ -1,0 +1,1 @@
+Classical music: for libraries where Lyrion Music Server 9 keeps works, browse Works by composer, see every recording of a work and play one, with album tracks grouped under their work and the work, composer and performers in Now playing. Browsing works needs plugin 0.9.0; the rest works with 0.7.3 or later.

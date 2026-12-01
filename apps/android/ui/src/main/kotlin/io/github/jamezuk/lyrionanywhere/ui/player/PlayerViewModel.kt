@@ -1543,7 +1543,7 @@ class PlayerViewModel(
      * Play exactly these library tracks, in order, on the selected player (a work on an
      * album, or one recording of a work: issue #56). Play replaces the queue and starts at
      * the first; Play next puts them, in order, right after the current track; Add to queue
-     * puts them at the end. They go by track id, as the rest of the app plays tracks; LMS's
+     * puts them at the end. They go by track id, as one list (`Players.enqueueTracks`); LMS's
      * own work selector is never used. Ids that can't be library tracks are left out.
      */
     fun enqueueTracks(ids: List<Long>, placement: Placement) {
@@ -1557,12 +1557,8 @@ class PlayerViewModel(
         if (tracks.isEmpty()) return
         viewModelScope.launch {
             val before = if (placement == Placement.PLAY_NEXT) (players.status(id) as? ApiResult.Ok)?.value else null
-            val r: ApiResult<Unit> = when (placement) {
-                Placement.PLAY_NOW -> players.loadTrackList(id, tracks, 0)
-                // Each goes in right after the current track, so the last goes in first.
-                Placement.PLAY_NEXT -> sendEach(tracks.asReversed()) { players.enqueue(id, Selection.Track(it), Placement.PLAY_NEXT) }
-                Placement.ADD_TO_QUEUE -> sendEach(tracks) { players.enqueue(id, Selection.Track(it), Placement.ADD_TO_QUEUE) }
-            }
+            // One command for the list: the work goes on whole, or not at all.
+            val r: ApiResult<Unit> = players.enqueueTracks(id, tracks, placement)
             when (r) {
                 is ApiResult.Ok -> {
                     _messages.trySend(PlayerMessage.Queued(placement))
@@ -1573,15 +1569,6 @@ class PlayerViewModel(
             }
             refreshStatus()
         }
-    }
-
-    /** Send one command per track, in order, stopping at the first that fails. */
-    private suspend fun sendEach(ids: List<Long>, send: suspend (Long) -> ApiResult<Unit>): ApiResult<Unit> {
-        for (t in ids) {
-            val r = send(t)
-            if (r is ApiResult.Err) return r
-        }
-        return ApiResult.Ok(Unit)
     }
 
     /**

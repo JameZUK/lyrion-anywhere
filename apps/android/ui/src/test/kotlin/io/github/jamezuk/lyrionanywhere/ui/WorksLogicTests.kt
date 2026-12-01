@@ -631,27 +631,25 @@ class EnqueueTracksTest : MainDispatcherTest() {
     fun playReplacesTheQueueWithExactlyTheTracksInOrder() = vmTest {
         val (vm, players) = setup()
         vm.enqueueTracks(listOf(31, 32, 33), Placement.PLAY_NOW)
-        assertEquals(listOf("load [31, 32, 33] from 0 $me"), players.commands)
+        assertEquals(listOf("tracks [31, 32, 33] PLAY_NOW $me"), players.commands)
     }
 
     @Test
     fun playNextPutsThemInOrderRightAfterTheCurrentTrack() = vmTest {
         val (vm, players) = setup()
-        // LMS's insert puts each right after the current track: so the last goes first.
-        players.onEnqueue = { sel, placement ->
+        // LMS puts an inserted list, in order, right after the current track.
+        players.onEnqueueTracks = { ids, placement ->
             if (placement == Placement.PLAY_NEXT) {
                 val s = (players.statusResult as ApiResult.Ok).value
                 val q = players.queueTracks.toMutableList()
-                q.add(s.queueIndex!!.toInt() + 1, sampleTrack((sel as Selection.Track).id))
+                q.addAll(s.queueIndex!!.toInt() + 1, ids.map { sampleTrack(it) })
                 players.queueTracks = q
                 players.statusResult = ApiResult.Ok(s.copy(queueLength = q.size.toUInt()))
             }
         }
         vm.enqueueTracks(listOf(31, 32, 33), Placement.PLAY_NEXT)
-        assertEquals(
-            listOf(33L, 32L, 31L).map { "enqueue ${Selection.Track(it)} PLAY_NEXT null $me" },
-            players.commands,
-        )
+        // One command: the list goes in whole.
+        assertEquals(listOf("tracks [31, 32, 33] PLAY_NEXT $me"), players.commands)
         assertEquals(listOf(1L, 2L, 31L, 32L, 33L, 3L, 4L, 5L), players.queueTracks.map { it.id })
         // They are this device's Play next: Up next, in order.
         assertEquals(UpNext(1, listOf(31L, 32L, 33L)), vm.state.value.upNext)
@@ -661,7 +659,7 @@ class EnqueueTracksTest : MainDispatcherTest() {
     fun addToQueuePutsThemAtTheEndInOrder() = vmTest {
         val (vm, players) = setup()
         vm.enqueueTracks(listOf(31, 32, 33), Placement.ADD_TO_QUEUE)
-        assertEquals(listOf(31L, 32L, 33L).map { "enqueue ${Selection.Track(it)} ADD_TO_QUEUE null $me" }, players.commands)
+        assertEquals(listOf("tracks [31, 32, 33] ADD_TO_QUEUE $me"), players.commands)
     }
 
     @Test
@@ -671,11 +669,11 @@ class EnqueueTracksTest : MainDispatcherTest() {
         vm.enqueueTracks(listOf(0, -5), Placement.ADD_TO_QUEUE)
         assertTrue(players.commands.isEmpty())
         vm.enqueueTracks(listOf(-1, 7, 0, 8), Placement.PLAY_NOW)
-        assertEquals(listOf("load [7, 8] from 0 $me"), players.commands)
+        assertEquals(listOf("tracks [7, 8] PLAY_NOW $me"), players.commands)
         // A huge list is bounded.
         players.commands.clear()
         vm.enqueueTracks((1L..5000L).toList(), Placement.PLAY_NOW)
-        assertEquals("load ${(1L..PlayerViewModel.MAX_TRACK_LIST.toLong()).toList()} from 0 $me", players.commands.single())
+        assertEquals("tracks ${(1L..PlayerViewModel.MAX_TRACK_LIST.toLong()).toList()} PLAY_NOW $me", players.commands.single())
         // No player chosen: says so, sends nothing.
         val players2 = FakePlayers()
         val settings = FakeSettings()
@@ -692,15 +690,15 @@ class EnqueueTracksTest : MainDispatcherTest() {
     }
 
     @Test
-    fun aRefusalPartWayStopsAndSaysSo() = vmTest {
+    fun aRefusalIsSaidAndNothingElseIsSent() = vmTest {
         val (vm, players) = setup()
         val messages = mutableListOf<PlayerMessage>()
         val job = launch { vm.messages.collect { messages += it } }
-        var n = 0
-        players.onEnqueue = { _, _ -> if (++n == 2) players.commandResult = ApiResult.Err(AppError.Forbidden("no")) }
+        players.commandResult = ApiResult.Err(AppError.Forbidden("no"))
         vm.enqueueTracks(listOf(31, 32, 33, 34), Placement.ADD_TO_QUEUE)
-        // The third is refused; the fourth is never sent.
-        assertEquals(3, players.commands.count { it.startsWith("enqueue") })
+        // One command for the whole list: refused, so none of it went on.
+        assertEquals(listOf("tracks [31, 32, 33, 34] ADD_TO_QUEUE $me"), players.commands.filter { it.startsWith("tracks") })
+        assertTrue(players.commands.none { it.startsWith("enqueue") || it.startsWith("load") })
         assertEquals(PlayerMessage.Failed(AppError.Forbidden("no")), messages.last())
         job.cancel()
     }

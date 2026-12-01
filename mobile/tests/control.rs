@@ -135,6 +135,27 @@ async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
     // An album with no works has no groups.
     assert!(anywhere_mobile::work_groups(lib.album_tracks(7).await.unwrap()).is_empty());
 
+    // Playing a recording: its tracks as one list, now, next and at the end, each through
+    // the gateway's allow-list.
+    let players = Players::new(s.clone());
+    let me = s.current().unwrap().device.player_id;
+    for placement in [
+        Placement::PlayNow,
+        Placement::PlayNext,
+        Placement::AddToQueue,
+    ] {
+        players
+            .enqueue_tracks(me.clone(), vec![31, 32], placement)
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        players
+            .enqueue_tracks(me.clone(), vec![31, -1], Placement::PlayNext)
+            .await,
+        Err(ApiError::InvalidInput { .. })
+    ));
+
     // Ids that are not ids never leave the device (LMS takes -1 as "every work").
     for bad in [0, -1] {
         assert!(matches!(

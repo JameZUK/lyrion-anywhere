@@ -473,6 +473,16 @@ class FakePlayers : PlayersRepository {
     /** A list of library tracks replacing the queue (a work's or a recording's tracks, by id). */
     override suspend fun loadTrackList(player: String, ids: List<Long>, start: Int) = cmd("load $ids from $start $player")
 
+    /** Called after a list of tracks was placed (to act as LMS would on the queue). */
+    var onEnqueueTracks: (List<Long>, Placement) -> Unit = { _, _ -> }
+
+    /** A list of library tracks placed on the queue as one command (a work's or a recording's). */
+    override suspend fun enqueueTracks(player: String, ids: List<Long>, placement: Placement): ApiResult<Unit> {
+        val r = cmd("tracks $ids $placement $player")
+        if (r is ApiResult.Ok) onEnqueueTracks(ids, placement)
+        return r
+    }
+
     /** Removals take the entry out of [queueTracks] and shorten the status's queue. */
     var liveQueue = false
 
