@@ -15,7 +15,11 @@
 	import InfoText from '#lib/components/InfoText.svelte';
 	import ArtistDownload from '#lib/components/ArtistDownload.svelte';
 	import PageActions from '#lib/components/PageActions.svelte';
+	import WorkList from '#lib/components/WorkList.svelte';
 	import { NO_ARTIST_INFO, sanitiseArtistInfo, type ArtistInfo } from '#lib/info/info';
+	import { library } from '#lib/state/library.svelte';
+	import { works } from '#lib/state/works.svelte';
+	import { parseWorks, type Work } from '#lib/lms/works';
 
 	let showMore = $state(false);
 	let dl = $state<ReturnType<typeof ArtistDownload>>();
@@ -90,6 +94,25 @@
 				() => {},
 			);
 		}
+		return () => (live = false);
+	});
+
+	// Their works, as a composer (classical works, issue #56), where works can be browsed: on
+	// any of their pages, shown when there are some.
+	let composed = $state<Work[]>([]);
+	$effect(() => works.check());
+	$effect(() => {
+		const id = artistId;
+		const lib = library.id;
+		const on = works.available;
+		void app.libraryVersion;
+		composed = [];
+		if (id === null || !on) return;
+		let live = true;
+		api.rpc<unknown>('', cmd.composerWorks(id, lib)).then(
+			(r) => live && (composed = parseWorks(r).items),
+			() => {},
+		);
 		return () => (live = false);
 	});
 
@@ -183,6 +206,12 @@
 		{#if !role && info.biography}
 			<InfoText heading="Biography" text={info.biography} />
 		{/if}
+		{#if composed.length}
+			<section class="works" aria-labelledby="artist-works" data-artist-works>
+				<h2 id="artist-works">Works</h2>
+				<WorkList works={composed} />
+			</section>
+		{/if}
 		<h2>{albums.length} {albums.length === 1 ? 'album' : 'albums'}{roleLabel ? ` as ${roleLabel.toLowerCase()}` : ''}</h2>
 		<AlbumGrid {albums} showArtist={!!role} />
 		{#if showMore}<ContextMenu kind="artist" {id} title={textOf(name)} onclose={() => (showMore = false)} />{/if}
@@ -239,6 +268,9 @@
 	h2 {
 		font-size: 1rem;
 		color: var(--fg-muted);
+	}
+	.works {
+		margin-bottom: 1.5rem;
 	}
 	.roles {
 		display: flex;

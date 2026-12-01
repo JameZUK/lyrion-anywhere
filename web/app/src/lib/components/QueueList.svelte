@@ -14,6 +14,7 @@
 	import DownloadsQueue from './DownloadsQueue.svelte';
 	import { MARK_LABELS } from '#lib/player/local-plan';
 	import { isNetworkError } from '#lib/state/reachability';
+	import { workOf } from '#lib/lms/works';
 
 	let { onplay, side = false }: { onplay?: () => void; side?: boolean } = $props();
 	const uid = `ql-${Math.random().toString(36).slice(2, 9)}`;
@@ -99,7 +100,8 @@
 					<span class="thumb"><Art path={cmd.trackCover(t, 96)} alt="" label={textOf(t.title)} /></span>
 					<span class="text">
 						<span class="title ellipsis">{textOf(t.title)}</span>
-						<span class="sub ellipsis muted">{textOf(t.artist)}</span>
+						<!-- A track of a work names the work first (classical works). -->
+						<span class="sub ellipsis muted">{[workOf(t), textOf(t.artist)].filter(Boolean).join(' · ')}</span>
 					</span>
 					{#if mark}<span class="mark" title={MARK_LABELS[mark]} data-queue-mark={mark}><Icon name={mark === 'downloaded' ? 'downloaded' : 'device'} size={15} /></span>{/if}
 					<span class="dur muted">{duration(t.duration)}</span>

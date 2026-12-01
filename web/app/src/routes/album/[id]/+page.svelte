@@ -14,7 +14,11 @@
 	import type { TrackBadge } from '#lib/components/track-badge';
 	import DownloadBar from '#lib/components/DownloadBar.svelte';
 	import PageActions from '#lib/components/PageActions.svelte';
+	import WorkGroupHead from '#lib/components/WorkGroupHead.svelte';
 	import { downloads, offlinePlayer } from '#lib/offline/index.svelte';
+	import { groupHolds, trackIds, workGroups, type TrackGroup } from '#lib/lms/works';
+	import { recordingToShow, works } from '#lib/state/works.svelte';
+	import { tick } from 'svelte';
 
 	let ctx = $state<{ kind: cmd.InfoKind; id: number; title: string } | null>(null);
 	let dl = $state<ReturnType<typeof DownloadBar>>();
@@ -71,6 +75,30 @@
 	const artistHref = $derived(cmd.link('artist', album?.artist_id));
 	const totalTime = $derived(tracks.reduce((s, t) => s + (Number(t.duration) || 0), 0));
 	const many = $derived(new Set(tracks.map((t) => t.artist)).size > 1);
+
+	// Classical works (issue #56): the tracks in groups under their work (or grouping), in
+	// LMS's order; an album with neither has no groups and shows as it always did. Work titles
+	// lead to the work's page only where works can be browsed.
+	const groups = $derived(workGroups(tracks));
+	$effect(() => works.check());
+	const groupTracks = (g: TrackGroup) => tracks.slice(g.start, g.start + g.count);
+	const playGroup = (g: TrackGroup, how: cmd.Placement) => void app.queueTracks(trackIds(groupTracks(g)), how);
+	let groupsEl = $state<HTMLElement>();
+	// Opened from a work's recordings: bring that work's group (in that performance) into view.
+	$effect(() => {
+		const id = albumId;
+		const list = groups;
+		if (id === null || !list.length) return;
+		const want = recordingToShow(id);
+		if (!want) return;
+		const at = list.findIndex((g) => groupHolds(g, want.work, want.performance));
+		if (at < 0) return;
+		void tick().then(() => {
+			const head = groupsEl?.querySelector<HTMLElement>(`[data-work-group="${at}"] h2`);
+			head?.scrollIntoView?.({ block: 'start' });
+			head?.focus({ preventScroll: true });
+		});
+	});
 
 	// Downloads (SPEC §8): library tracks only (never radio or streamed ones).
 	const downloadable = $derived(tracks.filter((t) => typeof t.id === 'number' && !isRemote(t.remote)));
@@ -137,18 +165,40 @@
 		{#if review}
 			<div class="review"><InfoText heading="Review" text={review} /></div>
 		{/if}
-		<TrackList
-			{tracks}
-			showArtist={many}
-			disabled={!app.canQueue}
-			onplay={(_t, i) => app.queueUp({ album: id }, 'play', i)}
-			onnext={(t) => t.id && app.queueUp({ track: t.id }, 'next')}
-			onadd={(t) => t.id && app.queueUp({ track: t.id }, 'add')}
-			onmore={(t) => t.id && (ctx = { kind: 'track', id: t.id, title: textOf(t.title) })}
-			{badge}
-			download={trackDownload}
-			ondownload={toggleTrack}
-		/>
+		{#snippet list(part: Track[], from: number, artists: boolean)}
+			<TrackList
+				tracks={part}
+				showArtist={artists}
+				disabled={!app.canQueue}
+				onplay={(_t, i) => app.queueUp({ album: id }, 'play', from + i)}
+				onnext={(t) => t.id && app.queueUp({ track: t.id }, 'next')}
+				onadd={(t) => t.id && app.queueUp({ track: t.id }, 'add')}
+				onmore={(t) => t.id && (ctx = { kind: 'track', id: t.id, title: textOf(t.title) })}
+				{badge}
+				download={trackDownload}
+				ondownload={toggleTrack}
+			/>
+		{/snippet}
+		{#if groups.length}
+			<!-- In groups under their work or grouping (each with its own Play, Play next and Add to
+			     queue); tracks of neither stay as they were. A track still plays from its place in
+			     the album. Under a heading the composer is named there: LMS's per-track artist can
+			     be the composer, so it isn't repeated on the rows. -->
+			<div class="groups" bind:this={groupsEl} data-work-groups>
+				{#each groups as g, gi (gi)}
+					{#if g.work !== null || g.grouping !== null}
+						<section class="group" aria-labelledby={`work-group-${gi}`} data-work-group={gi}>
+							<WorkGroupHead group={g} headingId={`work-group-${gi}`} linked={works.available} disabled={!app.canQueue} onplay={(how) => playGroup(g, how)} />
+							{@render list(groupTracks(g), g.start, false)}
+						</section>
+					{:else}
+						<div class="plain" data-plain-run={gi}>{@render list(groupTracks(g), g.start, many)}</div>
+					{/if}
+				{/each}
+			</div>
+		{:else}
+			{@render list(tracks, 0, many)}
+		{/if}
 	{:else}
 		<p class="muted">Loading…</p>
 	{/if}
@@ -190,6 +240,10 @@
 	}
 	.review {
 		margin-top: -0.5rem;
+	}
+	.groups {
+		display: grid;
+		gap: 1.25rem;
 	}
 	.small {
 		font-size: 0.85rem;

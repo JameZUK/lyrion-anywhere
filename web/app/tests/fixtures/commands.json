@@ -82,7 +82,7 @@
    "titles",
    0,
    500,
-   "tags:adtlcJKjfx",
+   "tags:adtlcJKjfxAbh1",
    "sort:tracknum",
    "album_id:7"
   ]
@@ -102,7 +102,7 @@
    "status",
    "-",
    2,
-   "tags:aAlcdeJKjNoqrsTIyx"
+   "tags:aAlcdeJKjNoqrsTIyxbh1"
   ]
  },
  {
@@ -111,7 +111,7 @@
    "status",
    0,
    100,
-   "tags:alcdeJKjt"
+   "tags:alcdeJKjtb"
   ]
  },
  {
@@ -356,7 +356,7 @@
    "status",
    0,
    500,
-   "tags:alcdeJKjt"
+   "tags:alcdeJKjtb"
   ]
  },
  {
@@ -1063,6 +1063,117 @@
    "playlist",
    "shuffle",
    0
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   0,
+   1
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   0,
+   1,
+   "library_id:1a2b3c4d"
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   0,
+   200
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   200,
+   200,
+   "search:symphony",
+   "genre_id:12",
+   "library_id:1a2b3c4d"
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   0,
+   500,
+   "artist_id:12",
+   "role_id:COMPOSER"
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   0,
+   500,
+   "artist_id:12",
+   "role_id:COMPOSER",
+   "library_id:1a2b3c4d"
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "works",
+   0,
+   1,
+   "work_id:4"
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "albums",
+   0,
+   500,
+   "tags:lyaaSSj",
+   "work_id:4"
+  ]
+ },
+ {
+  "player": false,
+  "cmd": [
+   "albums",
+   0,
+   500,
+   "tags:lyaaSSj",
+   "work_id:4",
+   "library_id:1a2b3c4d"
+  ]
+ },
+ {
+  "player": true,
+  "cmd": [
+   "playlistcontrol",
+   "cmd:load",
+   "track_id:101,102,103"
+  ]
+ },
+ {
+  "player": true,
+  "cmd": [
+   "playlistcontrol",
+   "cmd:insert",
+   "track_id:101,102,103"
+  ]
+ },
+ {
+  "player": true,
+  "cmd": [
+   "playlistcontrol",
+   "cmd:add",
+   "track_id:101,102,103"
   ]
  }
 ]

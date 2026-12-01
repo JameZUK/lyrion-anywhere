@@ -17,6 +17,7 @@
 	import * as cmd from '#lib/lms/commands';
 	import type { Command } from '#lib/api/rpc';
 	import { duration, textOf } from '#lib/lms/format';
+	import { workOf } from '#lib/lms/works';
 	import { CLEAR_UPCOMING_MAX, clearAfter, dropIndex, insertAt, isSwipe, moveChecked, playNextTarget, removeAt, removeChecked, reorder, restoreTrack, swipeAction, type RowBox, type ServerEdit } from '#lib/lms/queue-edit';
 	import { rowShortcut } from '#lib/gestures/swipe';
 	import { stateOf } from '#lib/queue/tracker';
@@ -472,7 +473,8 @@
 			<div class="thumb"><Art path={cmd.trackCover(t, 96)} alt="" label={textOf(t.title)} /></div>
 			<span class="text">
 				<span class="title ellipsis">{textOf(t.title)}</span>
-				<span class="sub ellipsis muted">{[textOf(t.artist), textOf(t.album)].filter(Boolean).join(' · ')}</span>
+				<!-- A track of a work names the work first (classical works). -->
+				<span class="sub ellipsis muted">{[workOf(t), textOf(t.artist), textOf(t.album)].filter(Boolean).join(' · ')}</span>
 			</span>
 			{#if mark}<span class="mark" title={MARK_LABELS[mark]} data-queue-mark={mark}><Icon name={mark === 'downloaded' ? 'downloaded' : 'device'} size={15} /></span>{/if}
 			<span class="dur muted">{duration(t.duration)}</span>

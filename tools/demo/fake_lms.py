@@ -59,17 +59,54 @@ ALBUMS = [
     ("Blue Hour Radio", "Selene Park", 2024, ["Blue Hour", "Late Show", "Request Line", "Dedication", "Sign-off"]),
     ("Hymns for the Road", "Tin Roof Choir", 2014, ["Open Road", "Tin Roof", "Mile Marker", "Rest Stop", "Homeward"]),
 ]
+POP_ALBUMS = len(ALBUMS)
 
-ARTISTS = sorted({a[1] for a in ALBUMS} | {"Various Artists"})
+# Classical music (issue #56), as LMS 9 has it: works (a composer and a title, from the files'
+# WORK tags), groupings and performances. The performers are invented; the composers are real.
+# Each track: (title, work, composer, grouping, performance); an album also names its
+# conductor and orchestra ("band"), and LMS's ARTIST of its tracks.
+LVB, JSB, FC = "Ludwig van Beethoven", "Johann Sebastian Bach", "Frédéric Chopin"
+B5, B7, GV = "Symphony No. 5 in C minor, Op. 67", "Symphony No. 7 in A major, Op. 92", "Goldberg Variations, BWV 988"
+CLASSICAL = [
+    ("Beethoven: Symphonies Nos. 5 & 7", "Agnes Whitlow", 2011, "Agnes Whitlow", "Lantern Bay Sinfonia", [
+        ("I. Allegro con brio", B5, LVB, None, None), ("II. Andante con moto", B5, LVB, None, None),
+        ("III. Scherzo. Allegro", B5, LVB, None, None), ("IV. Allegro", B5, LVB, None, None),
+        ("I. Poco sostenuto – Vivace", B7, LVB, None, None), ("II. Allegretto", B7, LVB, None, None),
+        ("III. Presto", B7, LVB, None, None), ("IV. Allegro con brio", B7, LVB, None, None)]),
+    ("Beethoven: Symphony No. 5 · Egmont", "Corin Ashdown", 2008, "Corin Ashdown", "Old Mill Philharmonic", [
+        ("I. Allegro con brio", B5, LVB, None, None), ("II. Andante con moto", B5, LVB, None, None),
+        ("III. Scherzo. Allegro", B5, LVB, None, None), ("IV. Allegro", B5, LVB, None, None),
+        ("Egmont Overture, Op. 84", None, LVB, None, None)]),
+    # One work in two performances on one album: two recordings.
+    ("Goldberg Variations: Two Recordings", "Theo Brightwater", 2019, None, None, [
+        ("Aria", GV, JSB, None, "2004"), ("Variation 1", GV, JSB, None, "2004"), ("Variation 2", GV, JSB, None, "2004"),
+        ("Aria", GV, JSB, None, "2019"), ("Variation 1", GV, JSB, None, "2019"), ("Variation 2", GV, JSB, None, "2019")]),
+    # A work, a piece of no work, and a grouping that is not a work.
+    ("A Piano Evening", "Theo Brightwater", 2021, None, None, [
+        ("Aria", GV, JSB, None, None), ("Variation 1", GV, JSB, None, None),
+        ("Nocturne in E-flat major, Op. 9 No. 2", None, FC, None, None),
+        ("Prelude No. 4 in E minor", None, FC, "Preludes, Op. 28", None),
+        ("Prelude No. 15 in D-flat major", None, FC, "Preludes, Op. 28", None)]),
+]
+ALBUMS += [(album, artist, year, [t[0] for t in tracks]) for album, artist, year, _, _, tracks in CLASSICAL]
+# LMS's works: ordered by composer, then title (ids as LMS gave them when scanning).
+WORKS = [(1, GV, JSB), (2, B5, LVB), (3, B7, LVB)]
+WORK_ID = {(title, composer): wid for wid, title, composer in WORKS}
+
+# Artist ids are positions in ARTISTS, plus one: the first ones alphabetical (the screenshots
+# know them), then the classical contributors.
+ARTISTS = sorted({a[1] for a in ALBUMS[:POP_ALBUMS]} | {"Various Artists"}) + [
+    "Agnes Whitlow", "Corin Ashdown", "Theo Brightwater", "Lantern Bay Sinfonia", "Old Mill Philharmonic", LVB, JSB, FC]
 # Invented genres, and each album's genre (by position in ALBUMS).
 GENRES = ["Ambient", "Classical", "Electronic", "Folk", "Indie", "Jazz"]
-ALBUM_GENRE = [3, 4, 2, 3, 4, 1, 2, 4, 0, 0, 5, 3]
+ALBUM_GENRE = [3, 4, 2, 3, 4, 1, 2, 4, 0, 0, 5, 3] + [1] * len(CLASSICAL)
 # Order in which the albums were "added to the library": most recent first.
-ADDED = [10, 8, 4, 6, 1, 11, 0, 2, 7, 3, 9, 5]
+ADDED = [10, 8, 4, 6, 1, 11, 0, 2, 7, 3, 9, 5] + list(range(POP_ALBUMS, len(ALBUMS)))
 COMPILATIONS = {9, 11}  # "Field Recordings", "Hymns for the Road"
-# Other roles: composers and a conductor (artist ids are positions in ARTISTS, plus one).
-COMPOSERS = ["Orchard Quartet", "Haruka Mori"]
-CONDUCTORS = ["Orchard Quartet"]
+# Other roles: composers, conductors and orchestras (artist ids are positions in ARTISTS, plus one).
+COMPOSERS = ["Orchard Quartet", "Haruka Mori", LVB, JSB, FC]
+CONDUCTORS = ["Orchard Quartet", "Agnes Whitlow", "Corin Ashdown"]
+BANDS = ["Lantern Bay Sinfonia", "Old Mill Philharmonic"]
 # A virtual library, so the picker shows in the demo.
 LIBRARIES = [{"id": "1a2b3c4d", "name": "Lossless only (64)"}]
 # Invented listening statistics (LMS's server-wide play counts and last played), for Home's
@@ -135,16 +172,89 @@ def track_rows():
     return rows
 
 
+def classical_tags(tracks):
+    """What LMS knows of the classical tracks beyond the plain fields, by track id: the work,
+    grouping and performance (tags b, h, 1) and the credits by role (tag A, with ids for S)."""
+    out = {}
+    for cidx, (_, album_artist, _, conductor, band, rows) in enumerate(CLASSICAL):
+        album_id = POP_ALBUMS + cidx + 1
+        mine = [t for t in tracks if t["album_id"] == album_id]
+        for t, (_, work, composer, grouping, performance) in zip(mine, rows):
+            roles = {"composer": composer, "conductor": conductor, "band": band, "albumartist": album_artist,
+                     "trackartist": band or album_artist}
+            extra = {k: v for k, v in roles.items() if v}
+            extra.update({f"{k}_ids": str(ARTISTS.index(v) + 1) for k, v in roles.items() if v})
+            if work:
+                extra.update(work=work, work_id=WORK_ID[(work, composer)])
+            if grouping:
+                extra["grouping"] = grouping
+            if performance:
+                extra["performance"] = performance
+            out[t["id"]] = extra
+            # LMS's plain `artist` (tag a): the orchestra where there is one; for a soloist's
+            # work, LMS answered the composer there (ARTIST equal to the album artist).
+            t["artist"] = band or (composer if work else album_artist)
+            t["artist_id"] = ARTISTS.index(t["artist"]) + 1
+    return out
+
+
 def has_role(artist, role):
-    """Does the artist appear in this role (LMS's role_id)? Everyone is an album artist and
-    artist; a few are composers or a conductor too; nobody is a band or a track artist."""
-    if role in (None, "ALBUMARTIST", "ARTIST"):
+    """Does the artist appear in this role (LMS's role_id)? Every album artist is an album
+    artist and artist; a few are composers, conductors or orchestras too; nobody is a track
+    artist."""
+    if role is None:
         return True
+    if role in ("ALBUMARTIST", "ARTIST"):
+        return artist in {a[1] for a in ALBUMS} or artist == "Various Artists"
     if role == "COMPOSER":
         return artist in COMPOSERS
     if role == "CONDUCTOR":
         return artist in CONDUCTORS
+    if role == "BAND":
+        return artist in BANDS
     return False
+
+
+ROLE_FIELD = {"ALBUMARTIST": "albumartist", "COMPOSER": "composer", "CONDUCTOR": "conductor", "BAND": "band",
+              "TRACKARTIST": "trackartist"}
+
+
+def credited(t, artist_id, role=None):
+    """Is the artist credited on this track, in this role (any role without one)?"""
+    extra = CLASSICAL_TAGS.get(t["id"])
+    if extra is None:
+        return t["artist_id"] == artist_id and has_role(t["artist"], role)
+    name = ARTISTS[artist_id - 1] if 0 < artist_id <= len(ARTISTS) else None
+    if role is None:
+        return name in extra.values() or t["artist_id"] == artist_id
+    if role == "ARTIST":
+        return extra.get("trackartist") == name
+    return extra.get(ROLE_FIELD.get(role, "")) == name
+
+
+def tagged(row, tags):
+    """A track as LMS answers it for these tag letters: the work (b), grouping (h),
+    performance (1) and the credits by role (A, with ids for S) only where they are asked for."""
+    extra = CLASSICAL_TAGS.get(row.get("id"))
+    if not extra:
+        return row
+    out = dict(row)
+    if "b" in tags and "work" in extra:
+        out.update(work=extra["work"], work_id=extra["work_id"])
+    if "h" in tags and "grouping" in extra:
+        out["grouping"] = extra["grouping"]
+    if "1" in tags and "performance" in extra:
+        out["performance"] = extra["performance"]
+    for k in ("composer", "conductor", "band", "albumartist", "trackartist"):
+        if "A" in tags and k in extra:
+            out[k] = extra[k]
+        if "S" in tags and f"{k}_ids" in extra:
+            out[f"{k}_ids"] = extra[f"{k}_ids"]
+    return out
+
+
+def tags_of(cmd):
+    return next((x[5:] for x in cmd if x.startswith("tags:")), "")
 
 
 def play_count(t):
@@ -155,6 +265,7 @@ def play_count(t):
 
 
 TRACKS = track_rows()
+CLASSICAL_TAGS = classical_tags(TRACKS)
 for _t in TRACKS:
     _t["playcount"] = play_count(_t)
 FOLDERS = folder_tree()
@@ -216,7 +327,8 @@ def status(player, args=()):
     args = [str(a) for a in args]
     start = st["index"] if args[:1] == ["-"] else int(args[0]) if args[:1] and args[0].isdigit() else 0
     count = int(args[1]) if len(args) > 1 and args[1].isdigit() else len(queue)
-    rows = [{**t, "playlist index": i} for i, t in enumerate(queue)][start:start + count]
+    tags = next((a[5:] for a in args if a.startswith("tags:")), "")
+    rows = [{**tagged(t, tags), "playlist index": i} for i, t in enumerate(queue)][start:start + count]
     # A browser player's position moves on while it plays (the others' stay put, for the shots).
     elapsed = st["time"] + (time.time() - st["since"] if "since" in st and st["mode"] == "play" else 0)
     out = {**base, "mode": st["mode"], "time": round(min(elapsed, cur["duration"]), 1), "duration": cur["duration"],
@@ -340,6 +452,84 @@ def page(rows, args, key):
     return {"count": len(rows), key: rows[start:start + count]}
 
 
+def in_library(album_id):
+    """The demo's virtual library ("lossless only"): most of the albums."""
+    return album_id % 3 != 0
+
+
+def ids_of(v):
+    return [int(x) for x in str(v).split(",") if x.isdigit()]
+
+
+def works_answer(rest, p):
+    """LMS 9's `works`: a work is a composer and a title. Its albums are listed in
+    `album_id` (a comma list), ordered by composer, then title; `artist_id` with
+    `role_id:COMPOSER` gives one composer's works (LMS then sends the composer's id as text)."""
+    rows = []
+    for wid, title, composer in WORKS:
+        tracks = [t for t in TRACKS if CLASSICAL_TAGS.get(t["id"], {}).get("work_id") == wid]
+        if "library_id" in p:
+            tracks = [t for t in tracks if in_library(t["album_id"])]
+        if "genre_id" in p:
+            tracks = [t for t in tracks if ALBUM_GENRE[t["album_id"] - 1] + 1 in ids_of(p["genre_id"])]
+        if "album_id" in p:
+            tracks = [t for t in tracks if t["album_id"] in ids_of(p["album_id"])]
+        if not tracks:
+            continue
+        composer_id = ARTISTS.index(composer) + 1
+        if "work_id" in p and wid not in ids_of(p["work_id"]):
+            continue
+        if "search" in p and p["search"].lower() not in title.lower():
+            continue
+        if "artist_id" in p and (p.get("role_id", "COMPOSER") != "COMPOSER" or composer_id not in ids_of(p["artist_id"])):
+            continue
+        albums = sorted({t["album_id"] for t in tracks})
+        # As LMS 9.1.1: the composer's id is a number in the plain list and text once the list
+        # is narrowed, and the index letter is then the title's.
+        narrowed = any(k in p for k in ("work_id", "search", "artist_id"))
+        row = {"work_id": wid, "work": title, "composer": composer,
+               "composer_id": str(composer_id) if narrowed else composer_id,
+               "album_id": ",".join(map(str, albums)), "textkey": (title if narrowed else composer)[:1].upper(),
+               "artwork_track_id": str(1000 + albums[0]),
+               "favorites_url": f"db:work.title={title}&composer.name={composer}", "favorites_title": f"{composer}: {title}"}
+        if "artist_id" in p:
+            row["single_composer"] = 1
+        rows.append(row)
+    return page(rows, rest, "works_loop")
+
+
+def recordings_answer(rest, p, tags):
+    """`albums … work_id:` (LMS 9): the recordings of a work, a row per album and
+    performance, by album title. With `aa`/`SS` in the tags, the work's ARTIST, BAND and
+    CONDUCTOR on that album (none for an album with only its album artist, as LMS)."""
+    wid = int(p["work_id"]) if p["work_id"].isdigit() else -1
+    rows = {}
+    for t in TRACKS:
+        extra = CLASSICAL_TAGS.get(t["id"], {})
+        if extra.get("work_id") != wid:
+            continue
+        if "library_id" in p and not in_library(t["album_id"]):
+            continue
+        key = (t["album_id"], extra.get("performance", ""))
+        if key in rows:
+            continue
+        cidx = t["album_id"] - POP_ALBUMS - 1
+        _, _, year, conductor, band, _ = CLASSICAL[cidx]
+        row = {"id": t["album_id"], "album": t["album"], "year": year, "work_id": wid, "work_name": extra["work"],
+               "composer": extra["composer"], "performance": key[1]}
+        people = [x for x in (band, conductor) if x]
+        if people and "a" in tags:
+            row.update(artists=",".join(people), artist=people[0])
+        if people and "S" in tags:
+            row.update(artist_ids=",".join(str(ARTISTS.index(x) + 1) for x in people),
+                       artist_id=str(ARTISTS.index(people[0]) + 1))
+        if "j" in tags:
+            row["artwork_track_id"] = str(1000 + t["album_id"])
+        rows[key] = row
+    ordered = sorted(rows.values(), key=lambda r: (r["album"], r["performance"]))
+    return page(ordered, rest, "albums_loop")
+
+
 def params(cmd):
     return dict(str(p).split(":", 1) for p in cmd if isinstance(p, str) and ":" in p)
 
@@ -352,14 +542,19 @@ def answer(player, cmd):
     op, rest, p = c[0], c[1:], params(cmd)
     if op in ("players", "serverstatus"):
         return {"player count": len(PLAYERS), "players_loop": PLAYERS, "version": "9.0.0"}
+    if op == "works":
+        return works_answer(rest, p)
+    if op == "albums" and "work_id" in p:
+        return recordings_answer(rest, p, tags_of(c))
     if op == "albums":
         rows = [album_row(i) for i in range(len(ALBUMS))]
         if "album_id" in p:
             wanted = p["album_id"].split(",")
             rows = [r for r in rows if str(r["id"]) in wanted]
         if "artist_id" in p:
-            rows = [r for r in rows if str(r["artist_id"]) == p["artist_id"]]
-            rows = [r for r in rows if has_role(r["artist"], p.get("role_id"))]
+            aid = int(p["artist_id"]) if p["artist_id"].isdigit() else -1
+            role = p.get("role_id")
+            rows = [r for r in rows if any(credited(t, aid, role) for t in TRACKS if t["album_id"] == r["id"])]
         if "search" in p:
             rows = [r for r in rows if p["search"].lower() in r["album"].lower()]
         if "genre_id" in p:
@@ -369,7 +564,7 @@ def answer(player, cmd):
         if p.get("compilation") == "1":
             rows = [{**r, "artist": "Various Artists"} for r in rows if r["id"] - 1 in COMPILATIONS]
         if "library_id" in p:
-            rows = [r for r in rows if r["id"] % 3]  # "lossless only": most of them
+            rows = [r for r in rows if in_library(r["id"])]  # "lossless only": most of them
         order = p.get("sort", "album")
         if order == "new":
             rows = sorted(rows, key=lambda r: ADDED.index(r["id"] - 1))
@@ -388,16 +583,12 @@ def answer(player, cmd):
             rows = sorted(rows, key=lambda r: r["album"])
         return with_index(page(rows, rest, "albums_loop"), [r["album"] for r in rows], c)
     if op == "artists":
-        rows = [{"id": i + 1, "artist": a} for i, a in enumerate(ARTISTS)]
+        rows = sorted(({"id": i + 1, "artist": a} for i, a in enumerate(ARTISTS)), key=lambda r: r["artist"].lower())
         role = p.get("role_id")
         if role == "ALBUMARTIST":
-            rows = [r for r in rows if r["artist"] != "Various Artists"]
-        elif role == "COMPOSER":
-            rows = [r for r in rows if r["artist"] in COMPOSERS]
-        elif role == "CONDUCTOR":
-            rows = [r for r in rows if r["artist"] in CONDUCTORS]
-        elif role in ("BAND", "TRACKARTIST"):
-            rows = []
+            rows = [r for r in rows if r["artist"] != "Various Artists" and has_role(r["artist"], role)]
+        elif role in ("COMPOSER", "CONDUCTOR", "BAND", "TRACKARTIST"):
+            rows = [r for r in rows if has_role(r["artist"], role)]
         if "genre_id" in p:
             names = {a[1] for i, a in enumerate(ALBUMS) if str(ALBUM_GENRE[i] + 1) == p["genre_id"]}
             rows = [r for r in rows if r["artist"] in names]
@@ -438,8 +629,16 @@ def answer(player, cmd):
             wanted = p["album_id"].split(",")
             rows = [t for t in rows if str(t["album_id"]) in wanted]
         if "artist_id" in p:
-            wanted = p["artist_id"].split(",")
-            rows = [t for t in rows if str(t["artist_id"]) in wanted and has_role(t["artist"], p.get("role_id"))]
+            wanted = ids_of(p["artist_id"])
+            rows = [t for t in rows if any(credited(t, a, p.get("role_id")) for a in wanted)]
+        if "work_id" in p:
+            # As LMS 9: a work's tracks, and without `performance:` only those that name none.
+            wid = int(p["work_id"]) if p["work_id"].isdigit() else -1
+            perf = p.get("performance")
+            rows = [t for t in rows if CLASSICAL_TAGS.get(t["id"], {}).get("work_id") == wid
+                    and (perf == "-1" or CLASSICAL_TAGS[t["id"]].get("performance", "") == (perf or ""))]
+        if "library_id" in p:
+            rows = [t for t in rows if in_library(t["album_id"])]
         if "genre_id" in p:
             wanted = p["genre_id"].split(",")
             rows = [t for t in rows if str(ALBUM_GENRE[t["album_id"] - 1] + 1) in wanted]
@@ -447,7 +646,8 @@ def answer(player, cmd):
             rows = [t for t in rows if str(t["year"]) == p["year"]]
         if "search" in p:
             rows = [t for t in rows if p["search"].lower() in t["title"].lower()]
-        return page(rows, rest, "titles_loop")
+        tags = tags_of(c)
+        return page([tagged(t, tags) for t in rows], rest, "titles_loop")
     if op == "search":
         term = p.get("term", "").lower()
         albums = [{"album_id": r["id"], "album": r["album"], "artist": r["artist"], "artwork_track_id": r["artwork_track_id"]}

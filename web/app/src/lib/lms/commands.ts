@@ -2,14 +2,23 @@
 // (docs/PROTOCOL.md). Ids are checked here so bad input never leaves the browser.
 import type { Command } from '#lib/api/rpc';
 
-export const STATUS_TAGS = 'tags:aAlcdeJKjNoqrsTIyx';
-// `e` (album id) and `t` (track number) mark gapless runs from one album in the queue.
-export const QUEUE_TAGS = 'tags:alcdeJKjt';
+/** The player's status. `b`, `h` and `1` add the current track's work, grouping and
+ *  performance (classical works, see works.ts); `A` gives its credits by role. */
+export const STATUS_TAGS = 'tags:aAlcdeJKjNoqrsTIyxbh1';
+// `e` (album id) and `t` (track number) mark gapless runs from one album in the queue; `b`
+// names each track's work.
+export const QUEUE_TAGS = 'tags:alcdeJKjtb';
 export const ALBUM_TAGS = 'tags:aljyS';
 export const TRACK_TAGS = 'tags:adtlcJKj';
 /** For lists that can be downloaded (albums, playlists): also the file size (`f`), for the
  *  storage limit, and whether a track is remote (`x`), which is never downloaded. */
 export const LIST_TRACK_TAGS = 'tags:adtlcJKjfx';
+/** An album's tracks: as LIST_TRACK_TAGS, plus the credits by role (`A`) and what groups the
+ *  tracks (work `b`, grouping `h`, performance `1`), for the album page's work headings. */
+export const ALBUM_TRACK_TAGS = 'tags:adtlcJKjfxAbh1';
+/** The recordings of a work: album, year, the work's performers by name (`aa`) and id (`SS`),
+ *  and artwork. */
+export const RECORDING_TAGS = 'tags:lyaaSSj';
 
 /** LMS library ids are positive integers. */
 export function id(v: unknown): number {
@@ -147,7 +156,34 @@ export function inOrder<T extends { id?: unknown }>(items: readonly T[], ids: re
 	}
 	return ids.map((i) => by.get(i)).filter((x): x is T => x !== undefined);
 }
-export const albumTracks = (album: number): Command => ['titles', 0, 500, LIST_TRACK_TAGS, 'sort:tracknum', `album_id:${id(album)}`];
+export const albumTracks = (album: number): Command => ['titles', 0, 500, ALBUM_TRACK_TAGS, 'sort:tracknum', `album_id:${id(album)}`];
+
+// --- classical works (LMS 9+; see works.ts) ----------------------------------------------
+// Ids and a search term only: LMS's `performance:` (free text), `ignore_work_tracks:`,
+// `sort:sql=…`, `titles … work_id:` and `playlistcontrol … work_id:` are never sent (the
+// gateway refuses them). A work is played by its tracks' ids.
+
+/** Does the library (or one virtual library) have any works? LMS's `count` says how many. */
+export const worksCount = (library?: string | null): Command => ['works', 0, 1, ...filterParams({ library }, ['library'])];
+/** A page of works, in LMS's order (composer, then title), narrowed by genre and virtual library. */
+export const works = (from: number, n: number, search?: string, filter: Filter = {}): Command => {
+	const term = search ? text(search) : '';
+	return ['works', start(from), count(n), ...(term ? [`search:${term}`] : []), ...filterParams(filter, ['genre', 'library'])];
+};
+/** A composer's works. */
+export const composerWorks = (artist: number, library?: string | null): Command => [
+	'works', 0, 500, `artist_id:${id(artist)}`, 'role_id:COMPOSER', ...filterParams({ library }, ['library']),
+];
+/** One work by its id. */
+export const workById = (work: number): Command => ['works', 0, 1, `work_id:${id(work)}`];
+/**
+ * The recordings of a work: a row per album and performance. A recording's tracks are then
+ * picked from its album's (`albumTracks`, see works.ts › recordingTracks): LMS's `titles …
+ * work_id:` answers only the tracks that name no performance, and the gateway refuses it.
+ */
+export const workRecordings = (work: number, library?: string | null): Command => [
+	'albums', 0, 500, RECORDING_TAGS, `work_id:${id(work)}`, ...filterParams({ library }, ['library']),
+];
 export const search = (term: string, n = 20): Command => ['search', 0, count(n), `term:${text(term)}`];
 /** One search for artists, albums and tracks at once (`extended:1` adds their counts). */
 export const searchAll = (term: string, n = 20): Command => ['search', 0, count(n), `term:${text(term)}`, 'extended:1'];
@@ -299,10 +335,11 @@ export function enqueue(sel: Selection, placement: Placement, playIndex?: number
 export const ID_LIST_MAX = 200;
 
 /**
- * Replace the queue with these tracks (`load`, starting at `playIndex`) or append them
- * (`add`). Every id is checked, and the list must fit the gateway's limit (see `chunkIds`).
+ * Replace the queue with these tracks (`load`, starting at `playIndex`), append them (`add`)
+ * or put them right after the current track (`insert`). Every id is checked, and the list must
+ * fit the gateway's limit (see `chunkIds`).
  */
-export function loadTracks(ids: readonly number[], how: 'load' | 'add', playIndex?: number): Command {
+export function loadTracks(ids: readonly number[], how: 'load' | 'add' | 'insert', playIndex?: number): Command {
 	const list = ids.map(id).join(',');
 	if (!list || list.length > ID_LIST_MAX) throw new RangeError('bad track list');
 	const cmd: Command = ['playlistcontrol', `cmd:${how}`, `track_id:${list}`];
@@ -327,6 +364,19 @@ export function chunkIds(ids: readonly number[], max = ID_LIST_MAX): number[][] 
 	}
 	if (cur.length) out.push(cur);
 	return out;
+}
+
+/**
+ * The commands that play these tracks, in order: replace the queue and start at the first
+ * (`play`), put them right after the current track (`next`), or add them at the end (`add`),
+ * in lists that fit the gateway's limit. LMS puts each insert straight after the current
+ * track, so for Play next the last part goes first. Every id is checked (a bad one throws).
+ */
+export function placeTracks(ids: readonly number[], placement: Placement): Command[] {
+	const parts = chunkIds(ids);
+	if (placement === 'play') return parts.map((p, i) => loadTracks(p, i === 0 ? 'load' : 'add'));
+	if (placement === 'add') return parts.map((p) => loadTracks(p, 'add'));
+	return parts.reverse().map((p) => loadTracks(p, 'insert'));
 }
 
 // --- links -------------------------------------------------------------------------------

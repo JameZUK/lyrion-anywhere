@@ -207,5 +207,141 @@ class HappyPath(SlimTestCase):
         self.assertEqual(fake_lms.slim_frame(b"strm", b"abc"), b"\x00\x07strmabc")
 
 
+def ask(*cmd, player=""):
+    return fake_lms.answer(player, list(cmd))
+
+
+def artist_id(name):
+    return fake_lms.ARTISTS.index(name) + 1
+
+
+class ClassicalWorks(unittest.TestCase):
+    """LMS 9's works, as LMS 9.1.1 answered them (issue #56): the queries the apps send."""
+
+    def setUp(self):
+        self._states = copy.deepcopy(fake_lms.STATES)
+
+    def tearDown(self):
+        fake_lms.STATES.clear()
+        fake_lms.STATES.update(self._states)
+
+    def test_the_library_others_rely_on_keeps_its_ids(self):
+        # The screenshots and the other browser checks name these.
+        self.assertEqual(fake_lms.album_row(0)["album"], "Night Ferry")
+        self.assertEqual(fake_lms.album_row(6)["album"], "Parallax")
+        self.assertEqual(artist_id("The Paper Lanterns"), 11)
+        self.assertEqual(fake_lms.TRACKS[0]["id"], 101)
+        self.assertEqual(fake_lms.TRACKS[0]["title"], "Harbour Lights")
+        n = len(fake_lms.ALBUMS)
+        self.assertEqual(len(fake_lms.ALBUM_GENRE), n)
+        self.assertEqual(sorted(fake_lms.ADDED), list(range(n)))
+        self.assertEqual(ask("albums", 0, 500, "sort:new")["count"], n)
+        # A plain album's tracks carry no work, whatever the tags ask for.
+        t = ask("titles", 0, 500, "tags:adtlcJKjfxAbh1", "sort:tracknum", "album_id:1")["titles_loop"][0]
+        self.assertFalse({"work", "work_id", "grouping", "performance", "composer"} & set(t))
+
+    def test_works_are_listed_by_composer_then_title(self):
+        r = ask("works", 0, 50)
+        self.assertEqual(r["count"], 3)
+        rows = r["works_loop"]
+        self.assertEqual([(w["composer"], w["work"]) for w in rows],
+                         [(fake_lms.JSB, fake_lms.GV), (fake_lms.LVB, fake_lms.B5), (fake_lms.LVB, fake_lms.B7)])
+        self.assertEqual(rows[0]["album_id"], "15,16")
+        self.assertEqual(rows[1]["album_id"], "13,14")
+        self.assertEqual(rows[2]["album_id"], "13")
+        self.assertIsInstance(rows[0]["composer_id"], int)
+        self.assertEqual(ask("works", 0, 1)["count"], 3)
+        self.assertEqual(len(ask("works", 0, 1)["works_loop"]), 1)
+        self.assertEqual([w["work_id"] for w in ask("works", 1, 5)["works_loop"]], [2, 3])
+
+    def test_works_narrowed(self):
+        lvb = artist_id(fake_lms.LVB)
+        mine = ask("works", 0, 500, f"artist_id:{lvb}", "role_id:COMPOSER")["works_loop"]
+        self.assertEqual([w["work_id"] for w in mine], [2, 3])
+        # As LMS: the composer's id as text once narrowed, and the one-composer flag.
+        self.assertTrue(all(w["composer_id"] == str(lvb) and w["single_composer"] == 1 for w in mine))
+        self.assertEqual(ask("works", 0, 500, f"artist_id:{artist_id('Agnes Whitlow')}", "role_id:COMPOSER")["count"], 0)
+        self.assertEqual([w["work_id"] for w in ask("works", 0, 50, "search:symph")["works_loop"]], [2, 3])
+        self.assertEqual([w["work"] for w in ask("works", 0, 1, "work_id:1")["works_loop"]], [fake_lms.GV])
+        # The virtual library leaves out album 15 (one of the Goldberg albums).
+        self.assertEqual(ask("works", 0, 50, "library_id:1a2b3c4d")["works_loop"][0]["album_id"], "16")
+        self.assertEqual(ask("works", 0, 50, "genre_id:5")["count"], 0)  # Indie has no works
+        for junk in ("work_id:x", "work_id:-1", "artist_id:", "search:\u0000", "genre_id:9999"):
+            with self.subTest(junk=junk):
+                self.assertEqual(ask("works", 0, 50, junk)["works_loop"], [])
+
+    def test_recordings_are_a_row_per_album_and_performance(self):
+        rows = ask("albums", 0, 500, "tags:lyaaSSj", "work_id:1")["albums_loop"]
+        self.assertEqual([(r["id"], r["performance"]) for r in rows], [(16, ""), (15, "2004"), (15, "2019")])
+        # A soloist's album (only its album artist): no artist fields, as LMS.
+        self.assertFalse({"artist", "artists", "artist_ids"} & set(rows[0]))
+        orch = ask("albums", 0, 500, "tags:lyaaSSj", "work_id:2")["albums_loop"]
+        self.assertEqual([r["id"] for r in orch], [13, 14])
+        self.assertEqual(orch[0]["artists"], "Lantern Bay Sinfonia,Agnes Whitlow")
+        names, ids = orch[0]["artists"].split(","), orch[0]["artist_ids"].split(",")
+        self.assertEqual([fake_lms.ARTISTS[int(i) - 1] for i in ids], names)
+        self.assertEqual(orch[0]["work_name"], fake_lms.B5)
+        self.assertEqual(orch[0]["artwork_track_id"], "1013")
+        self.assertEqual(ask("albums", 0, 500, "tags:lyaaSSj", "work_id:99")["albums_loop"], [])
+        self.assertEqual(ask("albums", 0, 500, "tags:lyaaSSj", "work_id:x")["albums_loop"], [])
+
+    def test_tracks_carry_work_grouping_performance_and_roles_only_when_asked(self):
+        plain = ask("titles", 0, 500, "tags:adtl", "sort:tracknum", "album_id:16")["titles_loop"]
+        self.assertFalse({"work", "grouping", "performance", "composer"} & set(plain[0]))
+        # LMS's plain artist for a soloist's work is the composer.
+        self.assertEqual(plain[0]["artist"], fake_lms.JSB)
+        rows = ask("titles", 0, 500, "tags:adtlcJKjfxAbh1", "sort:tracknum", "album_id:16")["titles_loop"]
+        self.assertEqual([r.get("work") for r in rows], [fake_lms.GV, fake_lms.GV, None, None, None])
+        self.assertEqual([r.get("grouping") for r in rows], [None, None, None, "Preludes, Op. 28", "Preludes, Op. 28"])
+        self.assertEqual(rows[0]["work_id"], 1)
+        self.assertEqual((rows[0]["composer"], rows[0]["albumartist"]), (fake_lms.JSB, "Theo Brightwater"))
+        two = ask("titles", 0, 500, "tags:b1", "sort:tracknum", "album_id:15")["titles_loop"]
+        self.assertEqual([r["performance"] for r in two], ["2004"] * 3 + ["2019"] * 3)
+        orch = ask("titles", 0, 500, "tags:A", "album_id:13")["titles_loop"][0]
+        self.assertEqual((orch["conductor"], orch["band"], orch["trackartist"]), ("Agnes Whitlow", "Lantern Bay Sinfonia", "Lantern Bay Sinfonia"))
+        self.assertNotIn("conductor_ids", orch)
+        self.assertEqual(ask("titles", 0, 1, "tags:AS", "album_id:13")["titles_loop"][0]["conductor_ids"], str(artist_id("Agnes Whitlow")))
+
+    def test_a_works_tracks_name_no_performance_unless_one_is_asked_for(self):
+        # As LMS 9.1.1: `titles work_id:` leaves out the tracks that name a performance.
+        ids = lambda *c: [t["id"] for t in ask("titles", 0, 500, "tags:b1", "sort:tracknum", *c)["titles_loop"]]
+        self.assertEqual(ids("album_id:15", "work_id:1"), [])
+        self.assertEqual(len(ids("album_id:16", "work_id:1")), 2)
+        self.assertEqual(len(ids("album_id:15", "work_id:1", "performance:2004")), 3)
+        self.assertEqual(len(ids("album_id:15", "work_id:1", "performance:-1")), 6)
+        self.assertEqual(len(ids("album_id:13", "work_id:2")), 4)
+        self.assertEqual(ids("work_id:-1"), [])
+
+    def test_a_composers_albums_and_roles(self):
+        lvb = artist_id(fake_lms.LVB)
+        albums = ask("albums", 0, 500, "tags:aljyS", "sort:yearalbum", f"artist_id:{lvb}", "role_id:COMPOSER")["albums_loop"]
+        self.assertEqual([a["id"] for a in albums], [14, 13])
+        self.assertEqual(ask("albums", 0, 1, f"artist_id:{lvb}", "role_id:CONDUCTOR")["count"], 0)
+        self.assertEqual(ask("albums", 0, 1, f"artist_id:{artist_id('Lantern Bay Sinfonia')}", "role_id:BAND")["count"], 1)
+        composers = [a["artist"] for a in ask("artists", 0, 50, "role_id:COMPOSER")["artists_loop"]]
+        for name in (fake_lms.LVB, fake_lms.JSB, fake_lms.FC):
+            self.assertIn(name, composers)
+        album_artists = [a["artist"] for a in ask("artists", 0, 50, "role_id:ALBUMARTIST")["artists_loop"]]
+        self.assertIn("Theo Brightwater", album_artists)
+        self.assertNotIn(fake_lms.LVB, album_artists)
+        # A role track names them as LMS credits them (tappable credits).
+        t = ask("titles", 0, 1, "tags:AS", f"artist_id:{lvb}", "role_id:COMPOSER")["titles_loop"][0]
+        self.assertEqual((t["composer"], t["composer_ids"]), (fake_lms.LVB, str(lvb)))
+        # The pop albums are as before.
+        self.assertEqual([a["id"] for a in ask("albums", 0, 500, f"artist_id:{artist_id('The Paper Lanterns')}")["albums_loop"]], [1])
+
+    def test_playing_a_work_by_its_track_ids_shows_it_in_the_status(self):
+        group = [t["id"] for t in fake_lms.TRACKS if t["album_id"] == 13][:4]
+        ask("playlistcontrol", "cmd:load", "track_id:" + ",".join(map(str, group)), player=fake_lms.BEDROOM)
+        s = ask("status", "-", 2, "tags:aAlcdeJKjNoqrsTIyxbh1", player=fake_lms.BEDROOM)
+        cur = s["playlist_loop"][0]
+        self.assertEqual((cur["title"], cur["work"], cur["composer"]), ("I. Allegro con brio", fake_lms.B5, fake_lms.LVB))
+        self.assertEqual(s["playlist_tracks"], 4)
+        # Without the tags, no work (as LMS).
+        self.assertNotIn("work", ask("status", "-", 1, "tags:al", player=fake_lms.BEDROOM)["playlist_loop"][0])
+        q = ask("status", 0, 10, "tags:alcdeJKjtb", player=fake_lms.BEDROOM)["playlist_loop"]
+        self.assertEqual({r["work"] for r in q}, {fake_lms.B5})
+
+
 if __name__ == "__main__":
     unittest.main()

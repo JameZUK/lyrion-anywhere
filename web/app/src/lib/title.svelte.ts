@@ -14,6 +14,7 @@ const SECTIONS: Record<string, string> = {
 	album: 'Album',
 	artists: 'Artists',
 	artist: 'Artist',
+	work: 'Work',
 	playlists: 'Playlists',
 	playlist: 'Playlist',
 	favourites: 'Favourites',

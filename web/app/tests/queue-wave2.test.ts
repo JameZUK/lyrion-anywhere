@@ -273,7 +273,7 @@ test('the queue peek shows sections from the current track and plays a tapped on
 	const r = render(QueuePeek, { onclose: () => closed++ });
 	await waitFor(() => expect(r.container.ownerDocument.querySelector('[data-peek="now"]')).not.toBeNull());
 	const doc = r.container.ownerDocument;
-	expect(fake.calls.find((c) => c.cmd[0] === 'status')?.cmd).toEqual(['status', 1, 30, 'tags:alcdeJKjt']);
+	expect(fake.calls.find((c) => c.cmd[0] === 'status')?.cmd).toEqual(['status', 1, 30, 'tags:alcdeJKjtb']);
 	expect([...doc.querySelectorAll('[data-peek] ')].map((o) => o.getAttribute('data-peek'))).toEqual(['now', 'next', 'then']);
 	expect(doc.querySelector('[data-peek="next"]')?.textContent).toContain('Added 1');
 	await fireEvent.click(doc.querySelector('[data-peek="then"] button')!);

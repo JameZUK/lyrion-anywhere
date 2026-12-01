@@ -48,6 +48,8 @@
 	import { isThisDevice } from '#lib/player/outputs';
 	import { haptics } from '#lib/haptics/haptics.svelte';
 	import NowPlayingPhone from '#lib/components/NowPlayingPhone.svelte';
+	import { workCredits, workLink } from '#lib/lms/works';
+	import { works } from '#lib/state/works.svelte';
 
 	let showMore = $state(false);
 	let showSleep = $state(false);
@@ -151,6 +153,11 @@
 	const total = $derived(now.duration);
 	const shown = $derived(seeking ?? now.elapsed);
 	const title = $derived(textOf(track?.title ?? (downloads ? '' : app.now?.current_title)));
+	// A track of a work (classical works, issue #56): the work above the title (the movement),
+	// then the composer and the performers in place of LMS's artist (which can be the composer).
+	const credits = $derived(workCredits(track));
+	$effect(() => works.check());
+	const workHref = $derived(credits && works.available ? workLink(credits.workId) : null);
 	const artistHref = $derived(cmd.link('artist', track?.artist_id));
 	const albumHref = $derived(cmd.link('album', track?.album_id));
 	const repeat = $derived(Number(app.now?.['playlist repeat'] ?? 0));
@@ -323,10 +330,18 @@
 			<h1>Nothing playing</h1>
 			<p class="muted">Pick an album to start. <a class="link" href="#/library">Go to Library</a></p>
 		{:else}
+			{#if credits}
+				<p class="work" data-np-work>{#if workHref}<a href={workHref}>{credits.work}</a>{:else}{credits.work}{/if}</p>
+			{/if}
 			{#key trackKey}<h1 class="title" in:fade={swap}>{title}</h1>{/key}
-			<p class="artist">
-				{#if artistHref}<a href={artistHref}>{textOf(track?.artist)}</a>{:else}{textOf(track?.artist)}{/if}{#if track?.album}<span class="album-inline muted">{` · ${textOf(track.album)}`}</span>{/if}
-			</p>
+			{#if credits}
+				{#if credits.composer}<p class="artist" data-np-composer>{credits.composer}</p>{/if}
+				{#if credits.performers.length}<p class="performers muted" data-np-performers>{credits.performers.join(', ')}</p>{/if}
+			{:else}
+				<p class="artist">
+					{#if artistHref}<a href={artistHref}>{textOf(track?.artist)}</a>{:else}{textOf(track?.artist)}{/if}{#if track?.album}<span class="album-inline muted">{` · ${textOf(track.album)}`}</span>{/if}
+				</p>
+			{/if}
 			<p class="album muted">
 				{#if albumHref}<a href={albumHref}>{textOf(track?.album)}</a>{:else}{textOf(track?.album)}{/if}
 				{#if track?.year}· {textOf(track.year)}{/if}
@@ -660,6 +675,18 @@
 	.album-inline {
 		display: none;
 		font-weight: 400;
+	}
+	.work {
+		margin: 0 0 0.15rem;
+		font-size: 1rem;
+		font-weight: 600;
+		color: var(--accent);
+	}
+	.work a:hover {
+		text-decoration: underline;
+	}
+	.performers {
+		margin: 0.1rem 0 0;
 	}
 	.details {
 		font-size: 0.85rem;
