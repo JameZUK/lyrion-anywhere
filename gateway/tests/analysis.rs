@@ -395,16 +395,20 @@ async fn corrupt_audio_is_a_clean_error_remembered_for_a_while() {
 
 #[tokio::test]
 async fn a_stalled_fetch_times_out_and_is_remembered() {
+    // The deadline covers a whole analysis, so it must also leave the healthy track at the
+    // end enough time on a slow, busy machine: with 400 ms that track timed out now and
+    // then on CI (2026-11 and 2026-12), which said nothing about the service being free.
     let a = with_analysis(|c| {
-        c.analysis_timeout = Duration::from_millis(400);
-        c.analysis_wait = Duration::from_secs(5);
+        c.analysis_timeout = Duration::from_secs(2);
+        c.analysis_wait = Duration::from_secs(10);
     })
     .await;
     let h = &a.h;
     let started = std::time::Instant::now();
     let r = h.track_analysis("8").await; // sends 1000 bytes, then stalls
     assert_eq!(r.status(), S::GATEWAY_TIMEOUT);
-    assert!(started.elapsed() < Duration::from_secs(3));
+    // At the deadline, not when the request's own wait ran out.
+    assert!(started.elapsed() < Duration::from_secs(6));
     assert_eq!(h.track_analysis("8").await.status(), S::GATEWAY_TIMEOUT);
     assert_eq!(downloads_of(h, 8), 1);
     // The service is free again.
