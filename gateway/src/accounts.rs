@@ -1021,6 +1021,12 @@ impl Accounts {
                detail TEXT NOT NULL);",
         )?;
         migrate(&db)?;
+        // The download key salt is made here, once, so that no request ever writes it
+        // (see [`Self::download_key_salt`]). An existing one is kept.
+        db.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES ('download_key_salt', ?1)",
+            [new_secret()],
+        )?;
         Ok(Accounts {
             reader: None,
             db: Mutex::new(db),
@@ -1855,19 +1861,22 @@ impl Accounts {
         Ok(())
     }
 
-    /// A random secret, made once and kept with the accounts, that salts stable download
-    /// keys (so a key never reveals the file path it was derived from).
+    /// A random secret, made when the database is first opened and kept with the accounts,
+    /// that salts stable download keys (so a key never reveals the file path it was derived
+    /// from).
+    ///
+    /// Only read here, on the read connection. Requests ask for it on async workers; made
+    /// on first use, as it was, the first of them after each start wrote to the database
+    /// inline and waited behind whatever write was in progress, holding up every session on
+    /// its worker for as long as a disk took to answer.
     pub fn download_key_salt(&self) -> Result<String, AuthError> {
-        let db = self.db.lock().unwrap();
-        db.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES ('download_key_salt', ?1)",
-            [new_secret()],
-        )?;
-        Ok(db.query_row(
-            "SELECT value FROM settings WHERE key = 'download_key_salt'",
-            [],
-            |r| r.get(0),
-        )?)
+        self.read_db(|db| {
+            db.query_row(
+                "SELECT value FROM settings WHERE key = 'download_key_salt'",
+                [],
+                |r| r.get(0),
+            )
+        })
     }
 
     /// The principal for a valid, unexpired access token.
@@ -5855,6 +5864,43 @@ mod tests {
         assert_eq!(s.len(), 64);
         assert_eq!(a.download_key_salt().unwrap(), s);
         assert_ne!(store().download_key_salt().unwrap(), s);
+    }
+
+    #[test]
+    fn the_download_key_salt_survives_reopening() {
+        // Download keys are derived from it: a new salt would orphan every saved download.
+        let f = TempDb::new("salt-kept");
+        let first = Accounts::open(&f.0).unwrap().download_key_salt().unwrap();
+        assert_eq!(
+            Accounts::open(&f.0).unwrap().download_key_salt().unwrap(),
+            first
+        );
+    }
+
+    /// Regression (2026-12-01): the salt was made on first use, with a write. The first
+    /// request needing it after each start made that write inline on an async worker, and
+    /// waited there behind any write in progress (the stalled-disk tests caught it only
+    /// when the timing fell that way: once in CI, once locally).
+    #[test]
+    fn the_download_key_salt_is_read_without_the_write_side() {
+        let f = TempDb::new("salt-read");
+        let a = Accounts::open(&f.0).unwrap();
+        let salt = a.download_key_salt().unwrap();
+        // A write is in progress and going nowhere.
+        let held = a.db.lock().unwrap();
+        let (prompt, got) = std::thread::scope(|sc| {
+            let asked = sc.spawn(|| a.download_key_salt());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !asked.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let prompt = asked.is_finished();
+            // Released before judging, or a waiting reader would hang the test.
+            drop(held);
+            (prompt, asked.join().unwrap())
+        });
+        assert!(prompt, "reading the salt waited for the write side");
+        assert_eq!(got.unwrap(), salt);
     }
 
     // -- player permissions --------------------------------------------------

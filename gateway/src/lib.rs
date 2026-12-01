@@ -378,6 +378,11 @@ pub type AppState = Arc<Gateway>;
 
 impl Gateway {
     pub fn new(cfg: Config, accounts: Arc<Accounts>) -> AppState {
+        // At hand before the first request (it exists since the accounts were opened).
+        let download_salt = std::sync::OnceLock::new();
+        if let Ok(salt) = accounts.download_key_salt() {
+            let _ = download_salt.set(salt);
+        }
         install_tls_provider();
         let http = http_client_builder()
             .connect_timeout(cfg.dial_timeout)
@@ -423,7 +428,7 @@ impl Gateway {
             transcoder,
             active_downloads: Mutex::new(HashMap::new()),
             download_audit: Mutex::new(HashMap::new()),
-            download_salt: std::sync::OnceLock::new(),
+            download_salt,
             art_limit: limits::Limiter::new(cfg.art_per_user, cfg.art_total),
             analysis: analysis::Analysis::new(&cfg),
             plays: plays::PlayLimits::new(cfg.plays_requests_per_minute, cfg.plays_per_hour),
