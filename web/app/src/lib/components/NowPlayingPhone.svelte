@@ -44,6 +44,8 @@
 	import SleepSheet from './SleepSheet.svelte';
 	import UpNext from './UpNext.svelte';
 	import Visualiser from './Visualiser.svelte';
+	import { workCredits, workLink } from '#lib/lms/works';
+	import { works } from '#lib/state/works.svelte';
 
 	let { reduce = false }: { reduce?: boolean } = $props();
 
@@ -59,6 +61,13 @@
 	const album = $derived(textOf(track?.album));
 	const artistHref = $derived(cmd.link('artist', track?.artist_id));
 	const albumHref = $derived(cmd.link('album', track?.album_id));
+	// A track of a work (classical works, issue #56): the work on a line above the title (the
+	// movement), and the composer and performers in place of LMS's artist (which can be the
+	// composer), then the album.
+	const credits = $derived(workCredits(track));
+	$effect(() => works.check());
+	const workHref = $derived(credits && works.available ? workLink(credits.workId) : null);
+	const who = $derived(credits ? [credits.composer, credits.performers.join(', ')].filter(Boolean).join(' · ') : artist);
 	const repeat = $derived(Number(app.now?.['playlist repeat'] ?? 0));
 	/** Which controls work now (all of them while the server is in reach). */
 	const g = $derived(controls.gates);
@@ -206,13 +215,16 @@
 			<h1 class="title">Nothing playing</h1>
 			<p class="sub muted">Pick an album to start. <a class="link" href="#/library">Go to Library</a></p>
 		{:else}
+			{#if credits}
+				<p class="work" data-np-work>{#if workHref}<a href={workHref}>{credits.work}</a>{:else}{credits.work}{/if}</p>
+			{/if}
 			<div class="title-row">
 				{#key trackKey}<h1 class="title" in:fade={swap} title={title}>{title}</h1>{/key}
 				{#if rateable && libraryId !== null}<div class="rating"><RatingControl track={libraryId} size={22} toggle /></div>{/if}
 			</div>
 			<div class="sub">
 				<span class="who muted">
-					{#if artistHref}<a href={artistHref}>{artist}</a>{:else}{artist}{/if}{#if artist && album}{' · '}{/if}{#if albumHref}<a href={albumHref}>{album}</a>{:else}{album}{/if}
+					{#if credits}<span data-np-credits>{who}</span>{:else if artistHref}<a href={artistHref}>{artist}</a>{:else}{artist}{/if}{#if who && album}{' · '}{/if}{#if albumHref}<a href={albumHref}>{album}</a>{:else}{album}{/if}
 				</span>
 				{#if badge}
 					<button class="badge" class:hires={badge.verdict === 'hi_res'} class:amber={amber(diagram)} onclick={() => openSheet('path')} aria-haspopup="dialog" aria-label={`${badge.text}. Show the signal path`} data-quality-badge data-verdict={badge.verdict}>{badge.text}</button>
@@ -434,6 +446,18 @@
 		display: grid;
 		align-content: center;
 		min-width: 0;
+	}
+	/* A work's title, above the movement playing (classical works). */
+	.work {
+		margin: 0;
+		height: 20px;
+		font-size: 0.85rem;
+		font-weight: 600;
+		line-height: 20px;
+		color: var(--accent);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.title-row {
 		display: flex;

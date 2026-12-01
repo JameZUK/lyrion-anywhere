@@ -1,7 +1,7 @@
 // A stand-in for #lib/state/app.svelte in component tests: reactive like the real one, with an
 // `api.rpc` the test scripts (by default: an empty queue, and every command succeeds).
 import type { PlayerInfo, PlayerStatus } from '#lib/lms/types';
-import { enqueue, shuffle, type Placement, type Selection } from '#lib/lms/commands';
+import { enqueue, placeTracks, shuffle, type Placement, type Selection } from '#lib/lms/commands';
 
 export type Rpc = (player: string, cmd: (string | number)[]) => Promise<unknown>;
 export const calls: { player: string; cmd: (string | number)[] }[] = [];
@@ -127,6 +127,10 @@ class FakeApp {
 	onDeviceSleep = (_endsAt: number | null, _fade: number) => {};
 	async queueUp(sel: Selection, placement: Placement, playIndex?: number) {
 		await this.send(enqueue(sel, placement, playIndex));
+	}
+	async queueTracks(ids: readonly number[], placement: Placement) {
+		if (this.reach !== 'online') return;
+		for (const c of placeTracks(ids, placement)) await api.rpc(this.playerId, c);
 	}
 	async shufflePlay(sel: Selection) {
 		await this.send(shuffle(1));

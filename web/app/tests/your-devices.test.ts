@@ -69,7 +69,7 @@ describe('the API calls', () => {
 
 	test('features: devices only when the gateway says so', async () => {
 		reply = { status: 200, body: { features: { devices: true, change_password: true } } };
-		expect(await features('tok')).toEqual({ change_password: true, devices: true });
+		expect(await features('tok')).toEqual({ change_password: true, devices: true, works: false });
 		for (const f of [{ devices: 'yes' }, { devices: 1 }, {}]) {
 			reply = { status: 200, body: { features: f } };
 			expect((await features('tok')).devices).toBe(false);

@@ -54,6 +54,10 @@ export const serverFeatures = {
 	get saveQueue(): boolean {
 		return features.save_queue === true;
 	},
+	/** LMS 9's works through /v1/rpc (plugin 0.9.0); see state/works.svelte. */
+	get works(): boolean {
+		return features.works === true;
+	},
 	/** The gateway's player protocol, once known (null: not known, or an older gateway). */
 	get protocol(): number | null {
 		return protocol;

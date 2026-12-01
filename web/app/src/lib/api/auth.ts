@@ -310,6 +310,8 @@ export interface Features {
 	change_password?: boolean;
 	/** "Your devices": `GET /v1/devices` and signing devices out. */
 	devices?: boolean;
+	/** LMS 9's classical works can be asked for through /v1/rpc (plugin 0.9.0). */
+	works?: boolean;
 }
 
 /** What this gateway offers. An older gateway that doesn't say gives no features. */
@@ -318,7 +320,7 @@ export async function features(token: string): Promise<Features> {
 	const f = me?.features;
 	if (!f || typeof f !== 'object') return {};
 	const r = f as Record<string, unknown>;
-	return { change_password: r.change_password === true, devices: r.devices === true };
+	return { change_password: r.change_password === true, devices: r.devices === true, works: r.works === true };
 }
 
 /** One of the user's own devices, as the gateway lists them. */

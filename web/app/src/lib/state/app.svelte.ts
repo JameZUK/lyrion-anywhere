@@ -628,6 +628,35 @@ class AppState {
 		this.queueVersion++;
 	}
 
+	/**
+	 * Play, play next or add these library tracks, in order (a work's tracks on an album, a
+	 * recording): by their ids, in lists that fit the gateway's limit (cmd.placeTracks). Stops at
+	 * the first command that fails, so a failed Play never adds the rest to the old queue.
+	 */
+	async queueTracks(ids: readonly number[], placement: cmd.Placement) {
+		const id = this.playerId;
+		if (!id) {
+			this.error = NO_PLAYER;
+			return;
+		}
+		if (this.reach !== 'online' || !this.current) return; // needs the server (the connection message says so)
+		let commands: (string | number)[][];
+		try {
+			commands = cmd.placeTracks(ids, placement);
+		} catch {
+			return; // not library tracks: nothing to send
+		}
+		if (!commands.length) return;
+		if (placement === 'next') upNextTracker.expectInsert(id, stateOf(this.now));
+		try {
+			for (const c of commands) await api.rpc(id, c);
+		} catch (e) {
+			this.#failed(e);
+		}
+		this.queueVersion++;
+		this.soon();
+	}
+
 	/** Play a selection in shuffled order (a page header's Shuffle): shuffle on, then load it. */
 	async shufflePlay(sel: cmd.Selection) {
 		if (!this.playerId) {

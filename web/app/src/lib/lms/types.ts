@@ -37,6 +37,19 @@ export interface Track {
 	/** File size in bytes (tag `f`). */
 	filesize?: number | string;
 	'playlist index'?: number;
+	/** The work this track is part of (LMS 9+, tag `b`) and its id; see works.ts. */
+	work?: string;
+	work_id?: number | string;
+	/** The GROUPING tag (tag `h`): tracks that belong together without being a work. */
+	grouping?: string;
+	/** The PERFORMANCE tag (tag `1`): which performance, when an album holds several. */
+	performance?: string;
+	/** Credits by role (tag `A`); each may name several people. */
+	composer?: string;
+	conductor?: string;
+	band?: string;
+	trackartist?: string;
+	albumartist?: string;
 }
 
 export interface PlayerStatus {

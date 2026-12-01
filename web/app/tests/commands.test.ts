@@ -131,6 +131,20 @@ const examples = [
 	{ player: false, cmd: c.artists(40, 40, 'blue train') },
 	{ player: true, cmd: c.shuffle(2) },
 	{ player: true, cmd: c.shuffle(0) },
+	// Classical works (issue #56): ids and a search term only; a work plays by its track ids.
+	{ player: false, cmd: c.worksCount() },
+	{ player: false, cmd: c.worksCount('1a2b3c4d') },
+	{ player: false, cmd: c.works(0, 200) },
+	{ player: false, cmd: c.works(200, 200, 'symphony', { genre: 12, library: '1a2b3c4d' }) },
+	{ player: false, cmd: c.composerWorks(12) },
+	{ player: false, cmd: c.composerWorks(12, '1a2b3c4d') },
+	{ player: false, cmd: c.workById(4) },
+	{ player: false, cmd: c.workRecordings(4) },
+	{ player: false, cmd: c.workRecordings(4, '1a2b3c4d') },
+	{ player: false, cmd: c.recordingTracks(4, 7) },
+	...c.placeTracks([101, 102, 103], 'play').map((cmd) => ({ player: true, cmd })),
+	...c.placeTracks([101, 102, 103], 'next').map((cmd) => ({ player: true, cmd })),
+	...c.placeTracks([101, 102, 103], 'add').map((cmd) => ({ player: true, cmd })),
 ];
 
 test('builders match the fixture the gateway policy is tested against', () => {
@@ -367,4 +381,102 @@ test('album and track lists by id are checked, bounded and put back in order', (
 	}
 	const items = [{ id: 3, t: 'c' }, { id: '7', t: 'a' }, { id: 9, t: 'x' }, { id: 3, t: 'dup' }];
 	expect(c.inOrder(items, [7, 3, 4]).map((x) => x.t)).toEqual(['a', 'c']);
+});
+
+// --- classical works (issue #56) ---------------------------------------------------------------
+
+test('works commands have exactly the shapes the Rust side sends', () => {
+	expect(c.worksCount()).toEqual(['works', 0, 1]);
+	expect(c.worksCount(null)).toEqual(['works', 0, 1]);
+	expect(c.worksCount('1a2b3c4d')).toEqual(['works', 0, 1, 'library_id:1a2b3c4d']);
+	expect(c.works(50, 9999, ' symphony\n ', { genre: 3, library: '1a2b3c4d', year: 1975, artist: 9, role: 'COMPOSER', compilation: true })).toEqual([
+		'works', 50, 500, 'search:symphony', 'genre_id:3', 'library_id:1a2b3c4d',
+	]);
+	expect(c.works(-4, 10, '   ')).toEqual(['works', 0, 10]);
+	expect(c.works(0, 10, '\u0000\u001f')).toEqual(['works', 0, 10]);
+	expect(c.composerWorks(7)).toEqual(['works', 0, 500, 'artist_id:7', 'role_id:COMPOSER']);
+	expect(c.composerWorks(7, '1a2b3c4d')).toEqual(['works', 0, 500, 'artist_id:7', 'role_id:COMPOSER', 'library_id:1a2b3c4d']);
+	expect(c.workById(12)).toEqual(['works', 0, 1, 'work_id:12']);
+	expect(c.workRecordings(12)).toEqual(['albums', 0, 500, 'tags:lyaaSSj', 'work_id:12']);
+	expect(c.workRecordings(12, 'abc')).toEqual(['albums', 0, 500, 'tags:lyaaSSj', 'work_id:12', 'library_id:abc']);
+	expect(c.recordingTracks(12, 3)).toEqual(['titles', 0, 500, c.ALBUM_TRACK_TAGS, 'sort:tracknum', 'album_id:3', 'work_id:12']);
+	// The album's tracks carry roles, work, grouping and performance; status and queue the work.
+	expect(c.albumTracks(3)).toEqual(['titles', 0, 500, 'tags:adtlcJKjfxAbh1', 'sort:tracknum', 'album_id:3']);
+	for (const t of ['A', 'b', 'h', '1']) expect(c.ALBUM_TRACK_TAGS).toContain(t);
+	for (const t of ['A', 'b', 'h', '1']) expect(c.STATUS_TAGS).toContain(t);
+	expect(c.QUEUE_TAGS).toContain('b');
+	for (const tags of [c.STATUS_TAGS, c.QUEUE_TAGS, c.ALBUM_TRACK_TAGS, c.RECORDING_TAGS]) expect(tags).toMatch(/^tags:[A-Za-z0-9]+$/);
+});
+
+test('works commands refuse anything that is not an id', () => {
+	const bad: unknown[] = [0, -1, NaN, 1.5, Infinity, '', '7;rescan', '-1', '1,2', 'abc', '1'.repeat(20), null, undefined, {}, [3]];
+	for (const v of bad) {
+		const n = v as number;
+		expect(() => c.composerWorks(n), String(v)).toThrow(RangeError);
+		expect(() => c.workById(n), String(v)).toThrow(RangeError);
+		expect(() => c.workRecordings(n), String(v)).toThrow(RangeError);
+		expect(() => c.recordingTracks(n, 3), String(v)).toThrow(RangeError);
+		expect(() => c.recordingTracks(12, n), String(v)).toThrow(RangeError);
+		expect(() => c.placeTracks([101, n], 'play'), String(v)).toThrow(RangeError);
+	}
+	// Ids given as digit strings are numbers once checked (as everywhere else).
+	expect(c.workById('12' as unknown as number)).toEqual(['works', 0, 1, 'work_id:12']);
+	for (const lib of ['../x', '', 'zz', '1a2b library_id:3c', 7]) {
+		const l = lib as string;
+		expect(() => c.worksCount(l), String(lib)).toThrow(RangeError);
+		expect(() => c.composerWorks(7, l), String(lib)).toThrow(RangeError);
+		expect(() => c.workRecordings(12, l), String(lib)).toThrow(RangeError);
+		expect(() => c.works(0, 10, '', { library: l }), String(lib)).toThrow(RangeError);
+	}
+	expect(() => c.works(0, 10, '', { genre: -3 })).toThrow(RangeError);
+});
+
+test('no works command carries a parameter the gateway refuses', () => {
+	const all = [
+		c.worksCount('1a2b'),
+		c.works(0, 10, 'performance:1955 sort:sql=x', { genre: 3, library: '1a2b' }),
+		c.composerWorks(7, '1a2b'),
+		c.workById(12),
+		c.workRecordings(12, '1a2b'),
+		c.recordingTracks(12, 3),
+		...c.placeTracks([1, 2, 3], 'play'),
+		...c.placeTracks([1, 2, 3], 'next'),
+		...c.placeTracks([1, 2, 3], 'add'),
+	];
+	for (const cmd of all) {
+		for (const arg of cmd.slice(1)) {
+			const s = String(arg);
+			// A search term is free text: only its own key may start it.
+			if (s.startsWith('search:')) continue;
+			expect(s).not.toMatch(/^(performance|ignore_work_tracks|url|playlist_name):/);
+			expect(s).not.toMatch(/^sort:sql/);
+		}
+		if (cmd[0] === 'playlistcontrol') expect(cmd.some((a) => String(a).startsWith('work_id:'))).toBe(false);
+	}
+	// The search text is one argument: nothing in it becomes a parameter of its own.
+	expect(c.works(0, 10, 'performance:1955 sort:sql=x')).toEqual(['works', 0, 10, 'search:performance:1955 sort:sql=x']);
+});
+
+test('a work plays by its track ids: Play, Play next and Add to queue, in lists the gateway takes', () => {
+	expect(c.placeTracks([101, 102, 103], 'play')).toEqual([['playlistcontrol', 'cmd:load', 'track_id:101,102,103']]);
+	expect(c.placeTracks([101, 102, 103], 'next')).toEqual([['playlistcontrol', 'cmd:insert', 'track_id:101,102,103']]);
+	expect(c.placeTracks([101, 102, 103], 'add')).toEqual([['playlistcontrol', 'cmd:add', 'track_id:101,102,103']]);
+	expect(c.placeTracks([], 'play')).toEqual([]);
+	// A long work: the first part replaces the queue, the rest follow it in order.
+	const many = Array.from({ length: 80 }, (_, i) => 9_000_000 + i);
+	const parts = c.chunkIds(many);
+	expect(parts.length).toBeGreaterThan(1);
+	const play = c.placeTracks(many, 'play');
+	expect(play.map((x) => x[1])).toEqual(['cmd:load', ...parts.slice(1).map(() => 'cmd:add')]);
+	expect(play.map((x) => x[2])).toEqual(parts.map((p) => `track_id:${p.join(',')}`));
+	// Play next: LMS puts each insert straight after the current track, so the last part goes
+	// first and the work ends up in order.
+	const next = c.placeTracks(many, 'next');
+	expect(next.map((x) => x[2])).toEqual([...parts].reverse().map((p) => `track_id:${p.join(',')}`));
+	expect(next.every((x) => x[1] === 'cmd:insert')).toBe(true);
+	for (const cmd of [...play, ...next]) expect(String(cmd[2]).length - 'track_id:'.length).toBeLessThanOrEqual(c.ID_LIST_MAX);
+	// As LMS inserts them: the queue then holds the work, in order, after the current track.
+	let queue = [1, 2];
+	for (const cmd of next) queue = [queue[0]!, ...String(cmd[2]).slice('track_id:'.length).split(',').map(Number), ...queue.slice(1)];
+	expect(queue).toEqual([1, ...many, 2]);
 });

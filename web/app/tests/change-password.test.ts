@@ -68,14 +68,21 @@ describe('the API call', () => {
 
 	test('features: change_password only when the gateway says so', async () => {
 		reply = { status: 200, body: { user: {}, features: { change_password: true } } };
-		expect(await features('tok')).toEqual({ change_password: true, devices: false });
+		expect(await features('tok')).toEqual({ change_password: true, devices: false, works: false });
 		expect(calls.at(-1)!.url).toBe('/v1/me');
 		reply = { status: 200, body: { user: {}, features: { queue_edit: true } } };
-		expect(await features('tok')).toEqual({ change_password: false, devices: false });
+		expect(await features('tok')).toEqual({ change_password: false, devices: false, works: false });
 		reply = { status: 200, body: { user: {} } };
 		expect(await features('tok')).toEqual({});
 		reply = { status: 200, body: { features: { change_password: 'yes' } } };
-		expect(await features('tok')).toEqual({ change_password: false, devices: false });
+		expect(await features('tok')).toEqual({ change_password: false, devices: false, works: false });
+		// Classical works (plugin 0.9.0): only an exact `true` counts.
+		reply = { status: 200, body: { user: {}, features: { works: true } } };
+		expect((await features('tok')).works).toBe(true);
+		for (const v of ['true', 1, {}, null]) {
+			reply = { status: 200, body: { user: {}, features: { works: v } } };
+			expect((await features('tok')).works).toBe(false);
+		}
 	});
 });
 

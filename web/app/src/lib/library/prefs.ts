@@ -7,6 +7,7 @@ import type { BrowseSort } from '#lib/components/AlbumBrowser.svelte';
 export type LibraryChip =
 	| 'albums'
 	| 'artists'
+	| 'works'
 	| 'playlists'
 	| 'favourites'
 	| 'filters'
@@ -18,10 +19,18 @@ export type LibraryChip =
 	| 'downloads';
 export type AlbumView = 'grid' | 'list';
 
-export const CHIPS: readonly LibraryChip[] = ['albums', 'artists', 'playlists', 'favourites', 'filters', 'genres', 'years', 'compilations', 'folders', 'apps', 'downloads'];
+/** Every section, in order. Works is shown only where works can be browsed (see `libraryChips`). */
+export const ALL_CHIPS: readonly LibraryChip[] = ['albums', 'artists', 'works', 'playlists', 'favourites', 'filters', 'genres', 'years', 'compilations', 'folders', 'apps', 'downloads'];
+/** The sections every library has. */
+export const CHIPS: readonly LibraryChip[] = ALL_CHIPS.filter((c) => c !== 'works');
+/** The sections to show: Works too when the library has works the gateway lets through (issue #56). */
+export function libraryChips(works: boolean): readonly LibraryChip[] {
+	return works ? ALL_CHIPS : CHIPS;
+}
 export const CHIP_LABELS: Record<LibraryChip, string> = {
 	albums: 'Albums',
 	artists: 'Artists',
+	works: 'Works',
 	playlists: 'Playlists',
 	favourites: 'Favourites',
 	filters: 'Smart playlists',
@@ -65,7 +74,7 @@ export function loadLibraryPrefs(storage: Pick<Storage, 'getItem'> | undefined =
 		const v = JSON.parse(storage?.getItem(LIBRARY_KEY) ?? 'null') as Record<string, unknown> | null;
 		if (!v || typeof v !== 'object') return { ...DEFAULT_LIBRARY };
 		return {
-			chip: pick(v.chip, CHIPS, DEFAULT_LIBRARY.chip),
+			chip: pick(v.chip, ALL_CHIPS, DEFAULT_LIBRARY.chip),
 			sort: pick(v.sort, LIBRARY_SORTS, DEFAULT_LIBRARY.sort),
 			view: pick(v.view, ['grid', 'list'] as const, DEFAULT_LIBRARY.view),
 		};
