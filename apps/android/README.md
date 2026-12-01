@@ -83,6 +83,12 @@ To try a debug build against a gateway on your computer, forward the port with `
   - apps, radio services, and plugins from the player's home menu;
   - each judged from its own top menu, so unusable ones are hidden behind "Show all".
 - **The Rust layer resolves menu actions** (`mobile/src/menus.rs`) exactly as the web app does, and checks them again before sending. The gateway runs only actions LMS offered this device. Text from LMS is only ever displayed.
+- **Classical works** (LMS 9's works, issue #56; `ui/library/Works*.kt`):
+  - *Works* appears in the Library (after Artists) only when the gateway announces works and the chosen library has some (`WorksAvailabilityViewModel`); otherwise nothing new shows, and work titles are not links.
+  - The works list is in LMS's order with each composer as a heading, searchable and paged. A work's page shows its composer (a link to their albums as composer) and its recordings (cover, performers, album and year, the performance label). A composer's artist page has a *Works* section.
+  - Album pages put a heading over each run of a work or grouping (`workGroups`, the Rust rule shared with the web app); an album without any looks exactly as before. Now playing shows the work above the movement, the composer and the performers (`workCredits`); queue rows show the work before the artist.
+  - Play, Play next and Add to queue on a group or a recording send exactly its tracks by id (`PlayerViewModel.enqueueTracks`); LMS's own work selector is never used.
+  - The rules are reached through `WorkRules` (`data/Works.kt`), so the JVM tests use a Kotlin double held to `core/tests/fixtures/work-groups-vectors.json`.
 
 ### Player-first (SPEC D20)
 
@@ -296,6 +302,7 @@ Besides signing in with a password, a phone can pair with a one-time code (10 mi
 - `:ui` (A4): player-first rules and "Back to this phone".
 - `:ui` (A4): Compose tests for the "Playing on" strip, the "Play on…" sheet, the default-player setting, the Library page, the album page, the "More…" sheet and Apps & Radio, with 48 dp touch targets.
 - `:ui` (A4): WCAG contrast of the art-tinted colours for 511 covers in both themes.
+- `:ui` (classical works): the rules' Kotlin double against the shared vectors; the album's rows (headings, breaks, discs, an album without works unchanged, random tags, groups that don't fit the tracks); availability (hidden when unavailable, on errors and for a library no longer chosen), paging and search of works, a work's recordings (two performances on one album), playing exactly a group's or a recording's tracks in order; Compose tests for the album's headings and actions, a work's page, the Works entry, the composer's section, Now playing and the queue row, with accessibility audits and overlong text.
 - `:data` (A4): the default-player and library settings (malformed stored values ignored), the virtual-library choice, and the suitability cache.
 - `:app`: regression tests for the manifest (only the launcher activity (with its pairing-link filter), the widget receiver, the system-bound tile and, since A6, the media library service are exported; the expected permissions only; no periodic widget updates), backup rules and network policy.
 - `:ui` and `:app` (A4 part 2):
