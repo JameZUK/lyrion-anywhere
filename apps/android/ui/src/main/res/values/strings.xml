@@ -1293,4 +1293,26 @@
     <string name="cushion_short_minutes">%1$d min</string>
     <string name="cushion_short_seconds">%1$d s</string>
     <string name="decade_label">%1$ds</string>
+    <!-- Classical works (issue #56) -->
+    <string name="lib_works">Works</string>
+    <string name="section_works">Works</string>
+    <string name="kind_work">Work</string>
+    <string name="works_search">Search works</string>
+    <string name="no_works">No works here.</string>
+    <string name="no_works_match">No works match.</string>
+    <string name="unknown_composer">Unknown composer</string>
+    <string name="unknown_work">Unknown work</string>
+    <string name="open_work">Open work</string>
+    <string name="open_composer">Open composer</string>
+    <string name="section_recordings">Recordings</string>
+    <string name="no_recordings">No recordings of this work here.</string>
+    <string name="work_not_found">This work isn’t in the library.</string>
+    <string name="work_continued">%1$s (continued)</string>
+    <string name="work_nothing_to_play">Nothing to play in this recording.</string>
+    <string name="works_show_all">Show all works (%1$d)</string>
+    <string name="works_show_fewer">Show fewer works</string>
+    <plurals name="recording_count">
+        <item quantity="one">%1$d recording</item>
+        <item quantity="other">%1$d recordings</item>
+    </plurals>
 </resources>

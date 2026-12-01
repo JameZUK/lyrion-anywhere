@@ -46,6 +46,9 @@ import io.github.jamezuk.lyrionanywhere.core.Track
 import io.github.jamezuk.lyrionanywhere.core.TransferOutcome
 import io.github.jamezuk.lyrionanywhere.core.TransferProgress
 import io.github.jamezuk.lyrionanywhere.core.TransferStage
+import io.github.jamezuk.lyrionanywhere.core.Recording
+import io.github.jamezuk.lyrionanywhere.core.Work
+import io.github.jamezuk.lyrionanywhere.core.WorkPage
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -129,6 +132,36 @@ interface LibraryRepository {
     /** A page of saved playlists matching a search. */
     suspend fun searchPlaylists(term: String, start: Int, count: Int): ApiResult<PlaylistPage> =
         ApiResult.Err(AppError.InvalidInput("search not available"))
+
+    // --- classical works (issue #56; LMS 9+) ---------------------------------------------------
+
+    /**
+     * Whether works can be browsed: the server announces them (`features.works`) and the
+     * library (or the virtual library [libraryId]) has at least one. The defaults say no and
+     * have nothing, so a repository without works shows nothing new.
+     */
+    suspend fun worksAvailable(libraryId: String?): ApiResult<Boolean> = ApiResult.Ok(false)
+
+    /** A page of works in LMS's order (composer, then title), optionally matching [search]. */
+    suspend fun works(
+        start: Int,
+        count: Int,
+        search: String? = null,
+        filter: LibraryFilter = LibraryFilter(),
+    ): ApiResult<WorkPage> = ApiResult.Ok(WorkPage(0u, emptyList()))
+
+    /** A composer's works. */
+    suspend fun composerWorks(artistId: Long, libraryId: String?): ApiResult<List<Work>> = ApiResult.Ok(emptyList())
+
+    /** One work, or null when the library doesn't have it. */
+    suspend fun work(workId: Long): ApiResult<Work?> = ApiResult.Ok(null)
+
+    /** A work's recordings: one per album, or per performance where an album holds several. */
+    suspend fun workRecordings(workId: Long, libraryId: String?): ApiResult<List<Recording>> = ApiResult.Ok(emptyList())
+
+    /** One recording's tracks, in order: the work's tracks on [albumId] of [performance] (null: none named). */
+    suspend fun recordingTracks(workId: Long, albumId: Long, performance: String?): ApiResult<List<Track>> =
+        ApiResult.Ok(emptyList())
 }
 
 /** LMS menus (apps, radio, plugins and "More…" menus), browsed for a player. */
@@ -391,6 +424,22 @@ class RustLibraryRepository(private val source: ConnectionSource) : LibraryRepos
 
     override suspend fun searchPlaylists(term: String, start: Int, count: Int) =
         withLibrary { it.searchPlaylists(term, start.u(), count.u()) }
+
+    override suspend fun worksAvailable(libraryId: String?) = withLibrary { it.worksAvailable(libraryId) }
+
+    override suspend fun works(start: Int, count: Int, search: String?, filter: LibraryFilter) =
+        withLibrary { it.works(start.u(), count.u(), search, filter) }
+
+    override suspend fun composerWorks(artistId: Long, libraryId: String?) =
+        withLibrary { it.composerWorks(artistId, libraryId) }
+
+    override suspend fun work(workId: Long) = withLibrary { it.work(workId) }
+
+    override suspend fun workRecordings(workId: Long, libraryId: String?) =
+        withLibrary { it.workRecordings(workId, libraryId) }
+
+    override suspend fun recordingTracks(workId: Long, albumId: Long, performance: String?) =
+        withLibrary { it.recordingTracks(workId, albumId, performance) }
 }
 
 class RustMenusRepository(private val source: ConnectionSource) : MenusRepository {
