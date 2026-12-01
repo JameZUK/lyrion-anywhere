@@ -480,7 +480,7 @@ pub async fn me(State(gw): State<AppState>, headers: HeaderMap) -> Response {
             // from /v1/rpc while busy, and keepalives on /v1/player ("keepalive" at sign-in).
             "lms_busy": true,
             // LMS 9's works can be asked for through /v1/rpc: the `works` query, and
-            // `work_id` on `albums` and `titles` (classical music, issue #56).
+            // `work_id` on `albums` for a work's recordings (classical music, issue #56).
             "works": true,
         },
     }))

@@ -392,10 +392,9 @@ pub fn check(
                         ("tags", V::Tags),
                         // A contributor's tracks in one role (tappable credits).
                         ("role_id", V::OneOf(ROLES)),
-                        // One work's tracks (its movements). LMS also takes
-                        // `performance:` (free text) and `ignore_work_tracks:`; clients
-                        // match the performance themselves, so neither is let through.
-                        ("work_id", V::Uint),
+                        // LMS's work parameters (`work_id:`, `performance:` which is free
+                        // text, `ignore_work_tracks:`) are not let through: a recording's
+                        // tracks are its album's, matched by the client.
                     ],
                 ),
             )?;
@@ -1496,8 +1495,10 @@ mod tests {
         denied("", json!(["albums", 0, 1, "album_id:7", "album_id:8"]));
     }
 
-    /// Classical works (issue #56): LMS 9's `works` query, the recordings of a work and a
-    /// recording's tracks, by ids and a search term only.
+    /// Classical works (issue #56): LMS 9's `works` query and the recordings of a work, by
+    /// ids and a search term only. A recording's tracks are its album's, picked out by the
+    /// client: LMS answers the tracks of one performance only to its free-text
+    /// `performance:`, so `titles` takes no work parameter at all.
     #[test]
     fn works_are_browsed_by_ids_and_a_search_term_only() {
         ok("", json!(["works", 0, 1]));
@@ -1527,16 +1528,16 @@ mod tests {
                 "composer_id:7"
             ]),
         );
+        // An album's tracks carry their work, grouping and performance (tags b, h, 1).
         ok(
             "",
             json!([
                 "titles",
                 0,
                 500,
-                "tags:adtlcbh1",
+                "tags:adtlcAbh1",
                 "sort:tracknum",
-                "album_id:3",
-                "work_id:12"
+                "album_id:3"
             ]),
         );
         for bad in [
@@ -1554,8 +1555,9 @@ mod tests {
             json!(["albums", 0, 500, "work_id:1,2"]),
             json!(["albums", 0, 500, "work_id:12", "composer_id:x"]),
             json!(["albums", 0, 500, "work_id:12", "from_search:1"]),
+            json!(["titles", 0, 500, "work_id:12"]),
+            json!(["titles", 0, 500, "album_id:3", "work_id:12"]),
             json!(["titles", 0, 500, "work_id:-1"]),
-            json!(["titles", 0, 500, "work_id:1,2"]),
             // LMS's other work parameters stay shut: free text, and raw SQL for the order.
             json!(["titles", 0, 500, "work_id:12", "performance:1955"]),
             json!(["titles", 0, 500, "ignore_work_tracks:1"]),

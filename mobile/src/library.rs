@@ -228,21 +228,20 @@ impl MusicLibrary {
         Ok(works::recordings_from(&self.query(cmd).await?))
     }
 
-    /// The tracks of one recording, in order: the work's tracks on the album, and of the
-    /// given performance (`None`: the tracks that name none).
+    /// The tracks of one recording, in order: the album's tracks that belong to the work
+    /// and to the given performance (`None`: those that name none). They are picked out of
+    /// the album's own track list here, with no further question to LMS.
     pub async fn recording_tracks(
         &self,
         work_id: i64,
         album_id: i64,
         performance: Option<String>,
     ) -> Result<Vec<Track>, ApiError> {
-        let v = self
-            .query(commands::recording_tracks(work_id, album_id)?)
-            .await?;
+        commands::id(work_id)?;
+        let v = self.query(commands::album_tracks(album_id)?).await?;
         Ok(model::tracks_from(&v, "titles_loop")
             .into_iter()
-            // LMS filtered by work and album; make sure of it, then keep the performance.
-            .filter(|t| t.work_id == Some(work_id) && t.album_id.is_none_or(|a| a == album_id))
+            .filter(|t| t.work_id == Some(work_id))
             .filter(|t| works::same_performance(t.performance.as_deref(), performance.as_deref()))
             .collect())
     }

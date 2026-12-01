@@ -21,7 +21,9 @@ pub const ALBUM_TAGS: &str = "tags:aljySw";
 /// and rate, and year (for the album page's details and multi-disc sections).
 pub const TRACK_TAGS: &str = "tags:adtlcJKjegiqosITy";
 /// An album's tracks: as [`TRACK_TAGS`], plus what groups them (work `b`, grouping `h`,
-/// performance `1`) and the credits by role (`A`), for a group's heading.
+/// performance `1`) and the credits by role (`A`), for a group's heading. A recording of a
+/// work is picked out of these: LMS answers a work's tracks of one performance only to a
+/// free-text `performance:` parameter, which the gateway does not let through.
 pub const ALBUM_TRACK_TAGS: &str = "tags:adtlcJKjegiqosITyAbh1";
 /// The recordings of a work: album, year, the work's performers by name (`aa`) and id
 /// (`SS`), and artwork.
@@ -427,20 +429,6 @@ pub fn work_recordings(work: i64, library: Option<&str>) -> Result<Command, ApiE
     ];
     c.extend(filter_params(&in_library(library), &[Key::Library])?);
     Ok(c)
-}
-
-/// A work's tracks on one album, in order. (Which performance, when the album holds
-/// several, is matched afterwards: the gateway takes no free text here.)
-pub fn recording_tracks(work: i64, album: i64) -> Result<Command, ApiError> {
-    Ok(vec![
-        json!("titles"),
-        json!(0),
-        json!(MAX_PAGE),
-        json!(ALBUM_TRACK_TAGS),
-        json!("sort:tracknum"),
-        json!(format!("album_id:{}", id(album)?)),
-        json!(format!("work_id:{}", id(work)?)),
-    ])
 }
 
 /// A search term, checked: never empty.
@@ -1274,25 +1262,11 @@ mod tests {
                 json!("work_id:12"),
             ]
         );
-        assert_eq!(
-            recording_tracks(12, 3).unwrap(),
-            vec![
-                json!("titles"),
-                json!(0),
-                json!(MAX_PAGE),
-                json!(ALBUM_TRACK_TAGS),
-                json!("sort:tracknum"),
-                json!("album_id:3"),
-                json!("work_id:12"),
-            ]
-        );
         // LMS's "every work" (-1) and anything else that is not an id never leave.
         for bad in [0, -1, i64::MIN, i64::MAX] {
             assert!(composer_works(bad, None).is_err(), "{bad}");
             assert!(work_by_id(bad).is_err(), "{bad}");
             assert!(work_recordings(bad, None).is_err(), "{bad}");
-            assert!(recording_tracks(bad, 3).is_err(), "{bad}");
-            assert!(recording_tracks(12, bad).is_err(), "{bad}");
         }
         for bad in ["../x", "", "zz", "1a2b library_id:3c"] {
             assert!(works_count(Some(bad)).is_err(), "{bad}");
