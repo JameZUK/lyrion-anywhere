@@ -38,6 +38,79 @@ async fn browsing_reaches_lms_and_responses_are_filtered() {
     );
 }
 
+/// Classical works (issue #56): the works queries pass, filtered like any other answer.
+#[tokio::test]
+async fn works_reach_lms_and_their_answers_are_filtered() {
+    let h = harness().await;
+    let r = h
+        .rpc(
+            &h.tok_a,
+            "",
+            json!(["works", 0, 100, "artist_id:7", "role_id:COMPOSER"]),
+        )
+        .await;
+    assert_eq!(r.status(), S::OK);
+    let body: Value = r.json().await.unwrap();
+    let row = &body["result"]["works_loop"][0];
+    assert_eq!(row["work"], "Symphony No. 5");
+    assert_eq!(row["work_id"], 2);
+    assert_eq!(row["album_id"], "2,3");
+    assert!(row.get("favorites_url").is_none(), "{row}");
+    for cmd in [
+        json!(["albums", 0, 500, "tags:lyaaSSj", "work_id:2"]),
+        json!(["titles", 0, 500, "tags:adtlcbh1", "sort:tracknum", "album_id:3", "work_id:2"]),
+    ] {
+        assert_eq!(h.rpc(&h.tok_a, "", cmd.clone()).await.status(), S::OK, "{cmd}");
+    }
+    assert_eq!(
+        h.lms.rpc_calls(),
+        vec![
+            json!(["", ["works", "0", "100", "artist_id:7", "role_id:COMPOSER"]]),
+            json!(["", ["albums", "0", "500", "tags:lyaaSSj", "work_id:2"]]),
+            json!(["", ["titles", "0", "500", "tags:adtlcbh1", "sort:tracknum", "album_id:3", "work_id:2"]]),
+        ]
+    );
+    // Clients learn that this gateway lets the works queries through.
+    let me: Value = reqwest::Client::new()
+        .get(h.url("/v1/me"))
+        .bearer_auth(&h.tok_a)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["features"]["works"], true);
+}
+
+/// LMS's free-text and raw-SQL work parameters, and its play-by-work selector, are refused
+/// before anything is sent.
+#[tokio::test]
+async fn refused_work_parameters_never_reach_lms() {
+    let h = harness().await;
+    let mine = anywhere_core::proto::format_mac(&h.mac_a);
+    let cases = [
+        ("", json!(["works", 0, 100, "work_id:-1"])),
+        ("", json!(["works", 0, 100, "sort:sql=works.id"])),
+        ("", json!(["albums", 0, 500, "work_id:-1"])),
+        ("", json!(["titles", 0, 500, "work_id:2", "performance:1955"])),
+        ("", json!(["titles", 0, 500, "work_id:2", "sort:sql=tracks.id;--"])),
+        ("", json!(["titles", 0, 500, "ignore_work_tracks:1"])),
+        (mine.as_str(), json!(["playlistcontrol", "cmd:load", "work_id:2"])),
+    ];
+    for (player, cmd) in cases {
+        let r = h.rpc(&h.tok_a, player, cmd.clone()).await;
+        assert_eq!(r.status(), S::FORBIDDEN, "{player} {cmd}");
+    }
+    let calls: Vec<Value> = h
+        .lms
+        .rpc_calls()
+        .into_iter()
+        .filter(|c| !matches!(c[1][0].as_str(), Some("apps" | "radios")))
+        .collect();
+    assert!(calls.is_empty(), "refused commands reached LMS: {calls:?}");
+}
+
 #[tokio::test]
 async fn refused_commands_never_reach_lms() {
     let h = harness().await;

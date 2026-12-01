@@ -21,7 +21,7 @@ pub(crate) fn clean_text(s: &str) -> String {
         .collect()
 }
 
-fn text_of(v: &Value) -> Option<String> {
+pub(crate) fn text_of(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(clean_text(s)).filter(|s| !s.trim().is_empty()),
         Value::Number(n) => Some(n.to_string()),
@@ -47,11 +47,11 @@ pub(crate) fn float_of(v: &Value) -> Option<f64> {
     .filter(|f: &f64| f.is_finite())
 }
 
-fn positive_id(v: &Value) -> Option<i64> {
+pub(crate) fn positive_id(v: &Value) -> Option<i64> {
     int_of(v).filter(|i| *i > 0 && *i < 1_000_000_000_000_000)
 }
 
-fn loop_of<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+pub(crate) fn loop_of<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     v.get(key)
         .and_then(Value::as_array)
         .into_iter()
@@ -59,7 +59,7 @@ fn loop_of<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
         .filter(|i| i.is_object())
 }
 
-fn total_of(v: &Value, items: usize) -> u32 {
+pub(crate) fn total_of(v: &Value, items: usize) -> u32 {
     int_of(&v["count"])
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(items as u32)
@@ -220,6 +220,31 @@ pub struct Track {
     /// ([`crate::quality::describe_quality`]); `None` without a usable `type`.
     #[uniffi(default = None)]
     pub file_format: Option<crate::quality::QualityFile>,
+    /// The work this track is part of (LMS 9+, from the file's WORK tag) and its id; see
+    /// [`crate::works`]. Only where the command asked for it (tag `b`).
+    #[uniffi(default = None)]
+    pub work: Option<String>,
+    #[uniffi(default = None)]
+    pub work_id: Option<i64>,
+    /// The GROUPING tag: tracks that belong together without being a work (tag `h`).
+    #[uniffi(default = None)]
+    pub grouping: Option<String>,
+    /// The PERFORMANCE tag: which performance of the work, when an album holds several
+    /// (tag `1`).
+    #[uniffi(default = None)]
+    pub performance: Option<String>,
+    /// Credits by role, as LMS names them (tag `A`). Each may name several people.
+    #[uniffi(default = None)]
+    pub composer: Option<String>,
+    #[uniffi(default = None)]
+    pub conductor: Option<String>,
+    /// The orchestra or ensemble (LMS's "band").
+    #[uniffi(default = None)]
+    pub band: Option<String>,
+    #[uniffi(default = None)]
+    pub track_artist: Option<String>,
+    #[uniffi(default = None)]
+    pub album_artist: Option<String>,
 }
 
 /// The quality badge (Wave 1 §5): codec and resolution, and whether it is Hi-Res (more than
@@ -514,6 +539,15 @@ pub(crate) fn track_from(v: &Value) -> Track {
             .map(|y| y as i32),
         quality: quality_of(v),
         file_format: file_format_of(v),
+        work: text_of(&v["work"]),
+        work_id: positive_id(&v["work_id"]),
+        grouping: text_of(&v["grouping"]),
+        performance: text_of(&v["performance"]),
+        composer: text_of(&v["composer"]),
+        conductor: text_of(&v["conductor"]),
+        band: text_of(&v["band"]),
+        track_artist: text_of(&v["trackartist"]),
+        album_artist: text_of(&v["albumartist"]),
     }
 }
 
@@ -928,6 +962,15 @@ pub(crate) fn search_from(v: &Value) -> SearchResults {
                 year: None,
                 quality: None,
                 file_format: None,
+                work: None,
+                work_id: None,
+                grouping: None,
+                performance: None,
+                composer: None,
+                conductor: None,
+                band: None,
+                track_artist: None,
+                album_artist: None,
             })
         })
         .collect();

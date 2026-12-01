@@ -12,6 +12,7 @@ use crate::model::{
     IndexEntry, PlaylistPage, RoleCount, SearchResults, Track, TrackPage, VirtualLibrary, YearPage,
 };
 use crate::session::Session;
+use crate::works::{self, Recording, Work, WorkPage};
 
 /// Favourite folders opened at most (one level deep).
 const MAX_FAVOURITE_FOLDERS: usize = 20;
@@ -167,6 +168,83 @@ impl MusicLibrary {
     pub async fn album_tracks(&self, album_id: i64) -> Result<Vec<Track>, ApiError> {
         let v = self.query(commands::album_tracks(album_id)?).await?;
         Ok(model::tracks_from(&v, "titles_loop"))
+    }
+
+    // --- classical works (LMS 9+; see `crate::works`) ------------------------------------
+
+    /// Can works be browsed here? True when the gateway lets the works queries through
+    /// (`features.works` in `GET /v1/me`; plugin 0.9.0 or later) and the library (or the
+    /// virtual library given) has at least one. An LMS without works (before 9.0, or with
+    /// none tagged) answers nothing, which is "no".
+    pub async fn works_available(&self, library_id: Option<String>) -> Result<bool, ApiError> {
+        let cmd = commands::works_count(library_id.as_deref())?;
+        let me = self.session.core().get_json("v1/me").await?;
+        if me["features"]["works"].as_bool() != Some(true) {
+            return Ok(false);
+        }
+        Ok(works::works_count(&self.query(cmd).await?) > 0)
+    }
+
+    /// A page of works (`count` at most 500) in LMS's order: by composer, then by title.
+    /// `filter` narrows by genre and virtual library (its other fields don't apply).
+    pub async fn works(
+        &self,
+        start: u32,
+        count: u32,
+        search: Option<String>,
+        filter: LibraryFilter,
+    ) -> Result<WorkPage, ApiError> {
+        let cmd = commands::works(start, count, search.as_deref(), &filter)?;
+        Ok(works::works_from(&self.query(cmd).await?))
+    }
+
+    /// A composer's works.
+    pub async fn composer_works(
+        &self,
+        artist_id: i64,
+        library_id: Option<String>,
+    ) -> Result<Vec<Work>, ApiError> {
+        let cmd = commands::composer_works(artist_id, library_id.as_deref())?;
+        Ok(works::works_from(&self.query(cmd).await?).items)
+    }
+
+    /// One work, or `None` if the library doesn't have it.
+    pub async fn work(&self, work_id: i64) -> Result<Option<Work>, ApiError> {
+        let v = self.query(commands::work_by_id(work_id)?).await?;
+        Ok(works::works_from(&v)
+            .items
+            .into_iter()
+            .find(|w| w.id == work_id))
+    }
+
+    /// The recordings of a work: one per album, or per performance where an album holds
+    /// several.
+    pub async fn work_recordings(
+        &self,
+        work_id: i64,
+        library_id: Option<String>,
+    ) -> Result<Vec<Recording>, ApiError> {
+        let cmd = commands::work_recordings(work_id, library_id.as_deref())?;
+        Ok(works::recordings_from(&self.query(cmd).await?))
+    }
+
+    /// The tracks of one recording, in order: the work's tracks on the album, and of the
+    /// given performance (`None`: the tracks that name none).
+    pub async fn recording_tracks(
+        &self,
+        work_id: i64,
+        album_id: i64,
+        performance: Option<String>,
+    ) -> Result<Vec<Track>, ApiError> {
+        let v = self
+            .query(commands::recording_tracks(work_id, album_id)?)
+            .await?;
+        Ok(model::tracks_from(&v, "titles_loop")
+            .into_iter()
+            // LMS filtered by work and album; make sure of it, then keep the performance.
+            .filter(|t| t.work_id == Some(work_id) && t.album_id.is_none_or(|a| a == album_id))
+            .filter(|t| works::same_performance(t.performance.as_deref(), performance.as_deref()))
+            .collect())
     }
 
     /// A page of artists, narrowed by genre, role and virtual library.

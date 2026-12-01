@@ -1,0 +1,121 @@
+{
+  "about": "Classical works (issue #56): how an album's tracks fall into groups, and what Now playing shows for a track of a work. The contract shared by the Rust code (mobile/src/works.rs) and the web app (web/app/src/lib/lms/works.ts). Tracks are given as LMS answers them (tags b, h, 1 and A). A group's heading is its work, or else its grouping; a group with both shows the grouping beneath the work.",
+  "groups": [
+    {
+      "name": "an album with no works or groupings has no groups at all",
+      "tracks": [
+        {"id": 1, "title": "One"},
+        {"id": 2, "title": "Two"}
+      ],
+      "want": [
+      ]
+    },
+    {
+      "name": "two works, one after the other",
+      "tracks": [
+        {"id": 1, "title": "I. Allegro con brio", "work": "Symphony No. 5", "work_id": 2, "composer": "A Composer"},
+        {"id": 2, "title": "II. Andante con moto", "work": "Symphony No. 5", "work_id": 2, "composer": "A Composer"},
+        {"id": 3, "title": "I. Poco sostenuto", "work": "Symphony No. 7", "work_id": 3, "composer": "A Composer"},
+        {"id": 4, "title": "II. Allegretto", "work": "Symphony No. 7", "work_id": "3", "composer": "A Composer"}
+      ],
+      "want": [
+        {"work": "Symphony No. 5", "work_id": 2, "grouping": null, "composer": "A Composer", "performance": null, "start": 0, "count": 2},
+        {"work": "Symphony No. 7", "work_id": 3, "grouping": null, "composer": "A Composer", "performance": null, "start": 2, "count": 2}
+      ]
+    },
+    {
+      "name": "a work, then a track on its own, then a grouping that is not a work",
+      "tracks": [
+        {"id": 18, "title": "Aria", "work": "Goldberg Variations", "work_id": 1, "composer": "B Composer"},
+        {"id": 19, "title": "Variation 1", "work": "Goldberg Variations", "work_id": 1, "composer": "B Composer"},
+        {"id": 21, "title": "Nocturne", "composer": "C Composer"},
+        {"id": 22, "title": "Prelude No. 4", "grouping": "Preludes, Op. 28", "composer": "C Composer"},
+        {"id": 23, "title": "Prelude No. 15", "grouping": "Preludes, Op. 28", "composer": "C Composer"}
+      ],
+      "want": [
+        {"work": "Goldberg Variations", "work_id": 1, "grouping": null, "composer": "B Composer", "performance": null, "start": 0, "count": 2},
+        {"work": null, "work_id": null, "grouping": null, "composer": null, "performance": null, "start": 2, "count": 1},
+        {"work": null, "work_id": null, "grouping": "Preludes, Op. 28", "composer": "C Composer", "performance": null, "start": 3, "count": 2}
+      ]
+    },
+    {
+      "name": "two performances of one work on one album are two groups",
+      "tracks": [
+        {"id": 1, "title": "Aria", "work": "Goldberg Variations", "work_id": 1, "performance": "1955"},
+        {"id": 2, "title": "Variation 1", "work": "Goldberg Variations", "work_id": 1, "performance": "1955"},
+        {"id": 3, "title": "Aria", "work": "Goldberg Variations", "work_id": 1, "performance": "1981"},
+        {"id": 4, "title": "Variation 1", "work": "Goldberg Variations", "work_id": 1, "performance": "1981"}
+      ],
+      "want": [
+        {"work": "Goldberg Variations", "work_id": 1, "grouping": null, "composer": null, "performance": "1955", "start": 0, "count": 2},
+        {"work": "Goldberg Variations", "work_id": 1, "grouping": null, "composer": null, "performance": "1981", "start": 2, "count": 2}
+      ]
+    },
+    {
+      "name": "a work that comes back later is a second group, and the order never changes",
+      "tracks": [
+        {"id": 1, "title": "Part 1", "work": "Suite", "work_id": 9},
+        {"id": 2, "title": "Interlude"},
+        {"id": 3, "title": "Part 2", "work": "Suite", "work_id": 9}
+      ],
+      "want": [
+        {"work": "Suite", "work_id": 9, "grouping": null, "composer": null, "performance": null, "start": 0, "count": 1},
+        {"work": null, "work_id": null, "grouping": null, "composer": null, "performance": null, "start": 1, "count": 1},
+        {"work": "Suite", "work_id": 9, "grouping": null, "composer": null, "performance": null, "start": 2, "count": 1}
+      ]
+    },
+    {
+      "name": "plain tracks before the first work form a plain run",
+      "tracks": [
+        {"id": 1, "title": "Overture"},
+        {"id": 2, "title": "Another overture"},
+        {"id": 3, "title": "I. Allegro", "work": "Concerto", "work_id": 4, "composer": "D Composer"}
+      ],
+      "want": [
+        {"work": null, "work_id": null, "grouping": null, "composer": null, "performance": null, "start": 0, "count": 2},
+        {"work": "Concerto", "work_id": 4, "grouping": null, "composer": "D Composer", "performance": null, "start": 2, "count": 1}
+      ]
+    },
+    {
+      "name": "acts of an opera: a grouping inside a work makes a group of its own; blank and hostile values count as absent",
+      "tracks": [
+        {"id": 1, "title": "Scene 1", "work": "Opera", "work_id": 5, "grouping": "Act 1"},
+        {"id": 2, "title": "Scene 2", "work": "Opera", "work_id": 5, "grouping": "Act 1"},
+        {"id": 3, "title": "Scene 3", "work": "Opera", "work_id": 5, "grouping": "Act 2"},
+        {"id": 4, "title": "Encore", "work": "  ", "work_id": -3, "grouping": "", "performance": {}}
+      ],
+      "want": [
+        {"work": "Opera", "work_id": 5, "grouping": "Act 1", "composer": null, "performance": null, "start": 0, "count": 2},
+        {"work": "Opera", "work_id": 5, "grouping": "Act 2", "composer": null, "performance": null, "start": 2, "count": 1},
+        {"work": null, "work_id": null, "grouping": null, "composer": null, "performance": null, "start": 3, "count": 1}
+      ]
+    }
+  ],
+  "credits": [
+    {
+      "name": "a track of no work has no work credits",
+      "track": {"id": 1, "title": "Song", "artist": "A Band", "composer": "A Writer"},
+      "want": null
+    },
+    {
+      "name": "orchestra and conductor, each once, whatever role names them",
+      "track": {"id": 5, "title": "I. Allegro con brio", "work": "Symphony No. 5", "work_id": 2, "artist": "A Composer", "composer": "A Composer", "conductor": "A Conductor", "band": "An Orchestra", "trackartist": "An Orchestra", "albumartist": "A Conductor"},
+      "want": {"work": "Symphony No. 5", "work_id": 2, "composer": "A Composer", "performers": ["An Orchestra", "A Conductor"]}
+    },
+    {
+      "name": "a soloist named only as the album artist; LMS's artist field (the composer here) is not a performer",
+      "track": {"id": 18, "title": "Aria", "work": "Goldberg Variations", "work_id": 1, "artist": "B Composer", "composer": "B Composer", "albumartist": "A Pianist"},
+      "want": {"work": "Goldberg Variations", "work_id": 1, "composer": "B Composer", "performers": ["A Pianist"]}
+    },
+    {
+      "name": "soloist, orchestra, conductor in that order; the composer is never listed as a performer",
+      "track": {"id": 30, "title": "II. Adagio", "work": "Concerto", "work_id": 4, "composer": "D Composer", "trackartist": "A Soloist", "band": "An Orchestra", "conductor": "a conductor", "albumartist": "D COMPOSER"},
+      "want": {"work": "Concerto", "work_id": 4, "composer": "D Composer", "performers": ["A Soloist", "An Orchestra", "a conductor"]}
+    },
+    {
+      "name": "a work with nobody credited",
+      "track": {"id": 40, "title": "Movement", "work": "Sonata", "work_id": "6"},
+      "want": {"work": "Sonata", "work_id": 6, "composer": null, "performers": []}
+    }
+  ]
+}

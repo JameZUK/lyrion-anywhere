@@ -7,16 +7,25 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 
-pub const STATUS_TAGS: &str = "tags:aAlcdeJKjNoqrsTIyx";
+/// The player's status. `b`, `h` and `1` add the current track's work, grouping and
+/// performance (classical works, [`crate::works`]); `A` already gave its credits by role.
+pub const STATUS_TAGS: &str = "tags:aAlcdeJKjNoqrsTIyxbh1";
 pub const QUEUE_TAGS: &str = "tags:alcdJKj";
 /// The queue as the app lists it: as [`QUEUE_TAGS`], plus album ids, track and disc numbers
-/// (for the gapless markers between tracks that follow on from each other).
-pub const QUEUE_LIST_TAGS: &str = "tags:alcdJKjeti";
+/// (for the gapless markers between tracks that follow on from each other), and each
+/// track's work (`b`).
+pub const QUEUE_LIST_TAGS: &str = "tags:alcdJKjetib";
 /// Albums: artist, album, artwork, year, artist id, and the compilation flag.
 pub const ALBUM_TAGS: &str = "tags:aljySw";
 /// Tracks: as the web app's, plus album and artist ids, genre, disc, format, sample size
 /// and rate, and year (for the album page's details and multi-disc sections).
 pub const TRACK_TAGS: &str = "tags:adtlcJKjegiqosITy";
+/// An album's tracks: as [`TRACK_TAGS`], plus what groups them (work `b`, grouping `h`,
+/// performance `1`) and the credits by role (`A`), for a group's heading.
+pub const ALBUM_TRACK_TAGS: &str = "tags:adtlcJKjegiqosITyAbh1";
+/// The recordings of a work: album, year, the work's performers by name (`aa`) and id
+/// (`SS`), and artwork.
+pub const RECORDING_TAGS: &str = "tags:lyaaSSj";
 
 /// Largest page the gateway accepts.
 pub const MAX_PAGE: u32 = 500;
@@ -354,9 +363,83 @@ pub fn album_tracks(album: i64) -> Result<Command, ApiError> {
         json!("titles"),
         json!(0),
         json!(MAX_PAGE),
-        json!(TRACK_TAGS),
+        json!(ALBUM_TRACK_TAGS),
         json!("sort:tracknum"),
         json!(format!("album_id:{}", id(album)?)),
+    ])
+}
+
+// --- classical works (LMS 9+; see `crate::works`) -------------------------------------------
+
+/// Does the library (or one virtual library) have any works? One row is asked for; LMS's
+/// `count` says how many there are.
+pub fn works_count(library: Option<&str>) -> Result<Command, ApiError> {
+    let mut c = vec![json!("works"), json!(0), json!(1)];
+    c.extend(filter_params(&in_library(library), &[Key::Library])?);
+    Ok(c)
+}
+
+/// A page of works, in LMS's order (composer, then title), optionally matching a search
+/// text and narrowed by genre and virtual library.
+pub fn works(
+    start: u32,
+    n: u32,
+    search: Option<&str>,
+    filter: &LibraryFilter,
+) -> Result<Command, ApiError> {
+    let mut c = vec![json!("works"), json!(start), json!(count(n))];
+    c.extend(search_param(search));
+    c.extend(filter_params(filter, &[Key::Genre, Key::Library])?);
+    Ok(c)
+}
+
+/// A composer's works.
+pub fn composer_works(composer: i64, library: Option<&str>) -> Result<Command, ApiError> {
+    let mut c = vec![
+        json!("works"),
+        json!(0),
+        json!(MAX_PAGE),
+        json!(format!("artist_id:{}", id(composer)?)),
+        json!(format!("role_id:{}", ArtistRole::Composer.lms())),
+    ];
+    c.extend(filter_params(&in_library(library), &[Key::Library])?);
+    Ok(c)
+}
+
+/// One work by its id.
+pub fn work_by_id(work: i64) -> Result<Command, ApiError> {
+    Ok(vec![
+        json!("works"),
+        json!(0),
+        json!(1),
+        json!(format!("work_id:{}", id(work)?)),
+    ])
+}
+
+/// The recordings of a work: a row per album and performance.
+pub fn work_recordings(work: i64, library: Option<&str>) -> Result<Command, ApiError> {
+    let mut c = vec![
+        json!("albums"),
+        json!(0),
+        json!(MAX_PAGE),
+        json!(RECORDING_TAGS),
+        json!(format!("work_id:{}", id(work)?)),
+    ];
+    c.extend(filter_params(&in_library(library), &[Key::Library])?);
+    Ok(c)
+}
+
+/// A work's tracks on one album, in order. (Which performance, when the album holds
+/// several, is matched afterwards: the gateway takes no free text here.)
+pub fn recording_tracks(work: i64, album: i64) -> Result<Command, ApiError> {
+    Ok(vec![
+        json!("titles"),
+        json!(0),
+        json!(MAX_PAGE),
+        json!(ALBUM_TRACK_TAGS),
+        json!("sort:tracknum"),
+        json!(format!("album_id:{}", id(album)?)),
+        json!(format!("work_id:{}", id(work)?)),
     ])
 }
 
@@ -1126,6 +1209,96 @@ mod tests {
                 .len(),
             5
         );
+    }
+
+    /// Classical works (issue #56): the shapes the gateway's allow-list takes, built from
+    /// checked ids only.
+    #[test]
+    fn works_commands_carry_ids_and_a_search_term_only() {
+        assert_eq!(works_count(None).unwrap(), vec![json!("works"), json!(0), json!(1)]);
+        assert_eq!(
+            works_count(Some("1a2b3c4d")).unwrap(),
+            vec![json!("works"), json!(0), json!(1), json!("library_id:1a2b3c4d")]
+        );
+        assert_eq!(
+            works(
+                50,
+                9999,
+                Some(" symphony\n "),
+                &LibraryFilter {
+                    genre_id: Some(3),
+                    // Not a filter of works: left out, never sent.
+                    year: Some(1975),
+                    ..none()
+                }
+            )
+            .unwrap(),
+            vec![
+                json!("works"),
+                json!(50),
+                json!(MAX_PAGE),
+                json!("search:symphony"),
+                json!("genre_id:3"),
+            ]
+        );
+        assert_eq!(works(0, 10, Some("  "), &none()).unwrap().len(), 3);
+        assert_eq!(
+            composer_works(7, None).unwrap(),
+            vec![
+                json!("works"),
+                json!(0),
+                json!(MAX_PAGE),
+                json!("artist_id:7"),
+                json!("role_id:COMPOSER"),
+            ]
+        );
+        assert_eq!(
+            work_by_id(12).unwrap(),
+            vec![json!("works"), json!(0), json!(1), json!("work_id:12")]
+        );
+        assert_eq!(
+            work_recordings(12, None).unwrap(),
+            vec![
+                json!("albums"),
+                json!(0),
+                json!(MAX_PAGE),
+                json!(RECORDING_TAGS),
+                json!("work_id:12"),
+            ]
+        );
+        assert_eq!(
+            recording_tracks(12, 3).unwrap(),
+            vec![
+                json!("titles"),
+                json!(0),
+                json!(MAX_PAGE),
+                json!(ALBUM_TRACK_TAGS),
+                json!("sort:tracknum"),
+                json!("album_id:3"),
+                json!("work_id:12"),
+            ]
+        );
+        // LMS's "every work" (-1) and anything else that is not an id never leave.
+        for bad in [0, -1, i64::MIN, i64::MAX] {
+            assert!(composer_works(bad, None).is_err(), "{bad}");
+            assert!(work_by_id(bad).is_err(), "{bad}");
+            assert!(work_recordings(bad, None).is_err(), "{bad}");
+            assert!(recording_tracks(bad, 3).is_err(), "{bad}");
+            assert!(recording_tracks(12, bad).is_err(), "{bad}");
+        }
+        for bad in ["../x", "", "zz", "1a2b library_id:3c"] {
+            assert!(works_count(Some(bad)).is_err(), "{bad}");
+            assert!(composer_works(7, Some(bad)).is_err(), "{bad}");
+            assert!(work_recordings(12, Some(bad)).is_err(), "{bad}");
+        }
+        // The tags asked for are letters and digits, as the gateway requires.
+        for tags in [STATUS_TAGS, QUEUE_LIST_TAGS, ALBUM_TRACK_TAGS, RECORDING_TAGS] {
+            let t = tags.strip_prefix("tags:").unwrap();
+            assert!(t.bytes().all(|b| b.is_ascii_alphanumeric()), "{tags}");
+        }
+        for t in ["b", "h", "1"] {
+            assert!(STATUS_TAGS.contains(t) && ALBUM_TRACK_TAGS.contains(t));
+        }
     }
 
     /// Filter values are checked: nothing malformed is ever sent.

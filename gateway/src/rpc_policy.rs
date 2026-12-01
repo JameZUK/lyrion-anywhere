@@ -343,6 +343,32 @@ pub fn check(
                         ("tags", V::Tags),
                         ("role_id", V::OneOf(ROLES)),
                         ("compilation", V::Bool),
+                        // The recordings of one work (LMS 9+): a row per album and
+                        // performance. One id, never LMS's `-1` ("every work").
+                        ("work_id", V::Uint),
+                        ("composer_id", V::Uint),
+                    ],
+                ),
+            )?;
+            Some(Kind::Plain)
+        }
+        // LMS 9's works (composer and title, from the files' WORK tags): ids, numbers and
+        // a search term only.
+        "works" => {
+            paging(&cmd[1..])?;
+            params(
+                &cmd[3..],
+                &with(
+                    LIBRARY,
+                    &[
+                        ("search", V::Text),
+                        ("genre_id", V::Ids),
+                        ("artist_id", V::Ids),
+                        ("album_id", V::Ids),
+                        ("work_id", V::Ids),
+                        ("year", V::Uint),
+                        ("role_id", V::OneOf(ROLES)),
+                        ("tags", V::Tags),
                     ],
                 ),
             )?;
@@ -366,6 +392,10 @@ pub fn check(
                         ("tags", V::Tags),
                         // A contributor's tracks in one role (tappable credits).
                         ("role_id", V::OneOf(ROLES)),
+                        // One work's tracks (its movements). LMS also takes
+                        // `performance:` (free text) and `ignore_work_tracks:`; clients
+                        // match the performance themselves, so neither is let through.
+                        ("work_id", V::Uint),
                     ],
                 ),
             )?;
@@ -1464,6 +1494,81 @@ mod tests {
             denied("", json!(["albums", 0, 1, bad]));
         }
         denied("", json!(["albums", 0, 1, "album_id:7", "album_id:8"]));
+    }
+
+    /// Classical works (issue #56): LMS 9's `works` query, the recordings of a work and a
+    /// recording's tracks, by ids and a search term only.
+    #[test]
+    fn works_are_browsed_by_ids_and_a_search_term_only() {
+        ok("", json!(["works", 0, 1]));
+        ok("", json!(["works", 0, 100, "search:symphony"]));
+        ok(
+            "",
+            json!(["works", 0, 100, "artist_id:7", "role_id:COMPOSER", "library_id:1a2b3c4d"]),
+        );
+        ok("", json!(["works", 0, 1, "work_id:12"]));
+        ok("", json!(["works", 0, 100, "genre_id:3", "tags:Z"]));
+        ok("", json!(["albums", 0, 500, "tags:lyaaSSj", "work_id:12"]));
+        ok(
+            "",
+            json!(["albums", 0, 500, "tags:lyaaSSj", "work_id:12", "composer_id:7"]),
+        );
+        ok(
+            "",
+            json!(["titles", 0, 500, "tags:adtlcbh1", "sort:tracknum", "album_id:3", "work_id:12"]),
+        );
+        for bad in [
+            // LMS's "every work" is not an id, and nothing rides along with one.
+            json!(["works", 0, 100, "work_id:-1"]),
+            json!(["works", 0, 100, "work_id:1;rescan"]),
+            json!(["works", 0, 100, "role_id:COMPOSER,ARTIST"]),
+            json!(["works", 0, 100, "role_id:2"]),
+            json!(["works", 0, 100, "sort:sql=works.id"]),
+            json!(["works", 0, 100, "url:file:///srv/music"]),
+            json!(["works", 0, 501]),
+            json!(["works"]),
+            json!(["works", 0, 100, "search:"]),
+            json!(["albums", 0, 500, "work_id:-1"]),
+            json!(["albums", 0, 500, "work_id:1,2"]),
+            json!(["albums", 0, 500, "work_id:12", "composer_id:x"]),
+            json!(["albums", 0, 500, "work_id:12", "from_search:1"]),
+            json!(["titles", 0, 500, "work_id:-1"]),
+            json!(["titles", 0, 500, "work_id:1,2"]),
+            // LMS's other work parameters stay shut: free text, and raw SQL for the order.
+            json!(["titles", 0, 500, "work_id:12", "performance:1955"]),
+            json!(["titles", 0, 500, "ignore_work_tracks:1"]),
+            json!(["titles", 0, 500, "work_id:12", "sort:sql=tracks.id"]),
+        ] {
+            denied("", bad);
+        }
+        // A work is played by its track ids; LMS's own selector for it stays shut.
+        denied(MINE, json!(["playlistcontrol", "cmd:load", "work_id:12"]));
+        denied(
+            MINE,
+            json!(["playlistcontrol", "cmd:load", "work_id:12", "album_id:3", "performance:1955"]),
+        );
+    }
+
+    /// What LMS adds to a work's row for its own skins never leaves: the "favourite" URL
+    /// names the work and composer in LMS's database syntax.
+    #[test]
+    fn a_works_answer_keeps_ids_and_names_only() {
+        let raw = json!({
+            "count": 1,
+            "works_loop": [{
+                "work_id": 2, "work": "Symphony No. 5", "composer": "A Composer", "composer_id": "7",
+                "album_id": "2,3", "textkey": "A", "artwork_track_id": "ab12cd34",
+                "favorites_url": "db:work.title=Symphony%20No.%205&composer.name=A%20Composer",
+                "favorites_title": "A Composer: Symphony No. 5"
+            }]
+        });
+        let out = filter_response(Kind::Plain, raw, &|_| true);
+        let row = &out["works_loop"][0];
+        assert_eq!(row["work_id"], 2);
+        assert_eq!(row["work"], "Symphony No. 5");
+        assert_eq!(row["album_id"], "2,3");
+        assert_eq!(row["artwork_track_id"], "ab12cd34");
+        assert!(row.get("favorites_url").is_none(), "{row}");
     }
 
     #[test]

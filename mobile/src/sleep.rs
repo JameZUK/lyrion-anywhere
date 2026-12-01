@@ -189,6 +189,15 @@ mod tests {
             year: None,
             quality: None,
             file_format: None,
+            work: None,
+            work_id: None,
+            grouping: None,
+            performance: None,
+            composer: None,
+            conductor: None,
+            band: None,
+            track_artist: None,
+            album_artist: None,
         }
     }
 

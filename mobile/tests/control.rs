@@ -53,6 +53,115 @@ async fn library_calls_parse_through_the_gateway() {
     assert_eq!(lib.artist_albums(3, None).await.unwrap().len(), 2);
 }
 
+/// Classical works (issue #56): every works call passes the real gateway's allow-list and
+/// parses what LMS answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
+    let h = Harness::start().await;
+    let (s, _) = h.alice().await;
+    let lib = MusicLibrary::new(s.clone());
+
+    assert!(lib.works_available(None).await.unwrap());
+    let page = lib.works(0, 100, None, Default::default()).await.unwrap();
+    assert_eq!(page.total, 2);
+    let goldberg = &page.items[0];
+    assert_eq!(
+        (goldberg.id, goldberg.title.as_str()),
+        (1, "Goldberg Variations")
+    );
+    assert_eq!(goldberg.composer.as_deref(), Some("B Composer"));
+    assert_eq!(goldberg.composer_id, Some(4));
+    assert_eq!(goldberg.album_count, 2);
+    assert_eq!(goldberg.artwork.as_deref(), Some("music/abcdef12/cover"));
+    // Ids arrive as numbers or as strings.
+    assert_eq!((page.items[1].id, page.items[1].composer_id), (2, Some(7)));
+
+    assert_eq!(
+        lib.works(0, 100, Some("gold".into()), Default::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+    assert_eq!(lib.composer_works(4, None).await.unwrap().len(), 2);
+    assert_eq!(lib.work(2).await.unwrap().unwrap().title, "Symphony No. 5");
+    assert!(lib.work(99).await.unwrap().is_none());
+
+    let recordings = lib.work_recordings(1, None).await.unwrap();
+    assert_eq!(recordings.len(), 3);
+    assert_eq!(
+        (recordings[0].album_id, recordings[0].performance.as_deref()),
+        (4, None)
+    );
+    assert!(recordings[0].performers.is_empty());
+    assert_eq!(
+        (recordings[1].album_id, recordings[1].performance.as_deref()),
+        (1, Some("1955"))
+    );
+    assert_eq!(recordings[1].performers.len(), 2);
+    assert_eq!(recordings[1].performers[1].artist_id, Some(6));
+    assert_eq!(recordings[2].performance.as_deref(), Some("1981"));
+
+    // A recording's tracks: the performance is matched here, not by the gateway.
+    let ids = |t: Vec<anywhere_mobile::Track>| t.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(lib
+            .recording_tracks(1, 1, Some("1955".into()))
+            .await
+            .unwrap()),
+        [Some(31), Some(32)]
+    );
+    let later = lib
+        .recording_tracks(1, 1, Some("1981".into()))
+        .await
+        .unwrap();
+    assert_eq!(later[0].work.as_deref(), Some("Goldberg Variations"));
+    assert_eq!(later[0].composer.as_deref(), Some("B Composer"));
+    assert_eq!(ids(later), [Some(33), Some(34)]);
+    assert!(lib.recording_tracks(1, 1, None).await.unwrap().is_empty());
+    // The whole album falls into its two performances.
+    let groups = anywhere_mobile::work_groups(
+        lib.recording_tracks(1, 1, Some("1955".into()))
+            .await
+            .unwrap()
+            .into_iter()
+            .chain(
+                lib.recording_tracks(1, 1, Some("1981".into()))
+                    .await
+                    .unwrap(),
+            )
+            .collect(),
+    );
+    assert_eq!(groups.len(), 2);
+    assert_eq!(
+        (groups[1].start, groups[1].count, groups[1].performance.as_deref()),
+        (2, 2, Some("1981"))
+    );
+    // An album with no works has no groups.
+    assert!(anywhere_mobile::work_groups(lib.album_tracks(7).await.unwrap()).is_empty());
+
+    // Ids that are not ids never leave the device (LMS takes -1 as "every work").
+    for bad in [0, -1] {
+        assert!(matches!(
+            lib.work(bad).await,
+            Err(ApiError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            lib.work_recordings(bad, None).await,
+            Err(ApiError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            lib.recording_tracks(1, bad, None).await,
+            Err(ApiError::InvalidInput { .. })
+        ));
+    }
+    assert!(matches!(
+        lib.works_available(Some("../x".into())).await,
+        Err(ApiError::InvalidInput { .. })
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_command_the_app_sends_passes_the_allow_list() {
     let h = Harness::start().await;

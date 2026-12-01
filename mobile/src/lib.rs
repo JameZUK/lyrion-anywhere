@@ -60,6 +60,7 @@ pub mod sleep;
 pub mod stats;
 mod tls;
 pub mod transfer;
+pub mod works;
 mod transport;
 
 #[cfg(target_os = "android")]
@@ -121,6 +122,9 @@ pub use stats::{
 };
 pub use transfer::{
     TransferMethod, TransferOutcome, TransferProgress, TransferRefusal, TransferStage,
+};
+pub use works::{
+    Performer, Recording, TrackGroup, Work, WorkCredits, WorkPage, work_credits, work_groups,
 };
 
 /// The version of this library, for the app's "About" screen.

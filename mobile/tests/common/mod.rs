@@ -106,8 +106,48 @@ fn fake_mai(words: &Value) -> Value {
     }
 }
 
+/// Classical works, as LMS 9.1.1 answered them (ids as numbers in one row and strings in
+/// another, a "favourite" URL the gateway must strip).
+fn fake_works() -> Value {
+    json!({"count": 2, "works_loop": [
+        {"work_id": 1, "work": "Goldberg Variations", "composer": "B Composer", "composer_id": 4,
+         "album_id": "1,4", "textkey": "B", "artwork_track_id": "abcdef12",
+         "favorites_url": "db:work.title=Goldberg%20Variations&composer.name=B%20Composer",
+         "favorites_title": "B Composer: Goldberg Variations"},
+        {"work_id": "2", "work": "Symphony No. 5", "composer": "A Composer", "composer_id": "7",
+         "album_id": "2,3", "textkey": "A"}
+    ]})
+}
+
+/// The recordings of work 1: one album without a performance tag, one with two performances.
+fn fake_recordings() -> Value {
+    json!({"count": 3, "albums_loop": [
+        {"id": 4, "album": "A Piano Recital", "year": 2001, "work_id": 1, "work_name": "Goldberg Variations",
+         "composer": "B Composer", "performance": ""},
+        {"id": 1, "album": "Two Performances", "year": 2002, "work_id": 1, "performance": "1955",
+         "artists": "A Pianist,An Orchestra", "artist_ids": "5,6", "artwork_track_id": "abcdef12"},
+        {"id": 1, "album": "Two Performances", "year": 2002, "work_id": 1, "performance": "1981",
+         "artists": "A Pianist", "artist_ids": "5"}
+    ]})
+}
+
+/// Work 1's tracks on album 1: two performances of two movements each.
+fn fake_work_tracks() -> Value {
+    let t = |id: u64, title: &str, n: u64, performance: &str| {
+        json!({"id": id, "title": title, "tracknum": n.to_string(), "album_id": "1", "album": "Two Performances",
+               "work": "Goldberg Variations", "work_id": 1, "performance": performance,
+               "composer": "B Composer", "albumartist": "A Pianist",
+               "url": format!("file:///srv/music/two/{n}.flac")})
+    };
+    json!({"count": 4, "titles_loop": [
+        t(31, "Aria", 1, "1955"), t(32, "Variation 1", 2, "1955"),
+        t(33, "Aria", 3, "1981"), t(34, "Variation 1", 4, "1981")
+    ]})
+}
+
 fn fake_result(cmd: &str) -> Value {
     match cmd {
+        "works" => fake_works(),
         "albums" => json!({"count": 2, "albums_loop": [
             {"id": 7, "album": "First Album", "artist": "Artist", "artist_id": 3, "year": 1999, "artwork_track_id": "abcdef12"},
             {"id": 8, "album": "Second Album", "url": "file:///srv/music/x"}
@@ -360,6 +400,13 @@ impl FakeLms {
                         .filter_map(|p| p.as_str()?.strip_prefix("track_id:"))
                         .find(|ids| ids.contains(','))
                         .map(|ids| ids.split(',').filter_map(|i| i.parse().ok()).collect());
+                    let has_key = |prefix: &str| {
+                        params[1]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|p| p.as_str().is_some_and(|s| s.starts_with(prefix)))
+                    };
                     let has = |want: &str| {
                         params[1]
                             .as_array()
@@ -406,6 +453,9 @@ impl FakeLms {
                             fake_alarm(&params[1])
                         }
                         _ if cmd == "musicartistinfo" => fake_mai(&params[1]),
+                        // Classical works: a work's recordings, and a recording's tracks.
+                        _ if cmd == "albums" && has_key("work_id:") => fake_recordings(),
+                        _ if cmd == "titles" && has_key("work_id:") => fake_work_tracks(),
                         // Saving the queue: the saved playlist's id, as LMS answers.
                         _ if cmd == "playlist" && arg1 == "save" => json!({"__playlist_id": 77}),
                         _ => fake_result(&cmd),

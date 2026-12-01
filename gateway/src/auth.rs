@@ -479,6 +479,9 @@ pub async fn me(State(gw): State<AppState>, headers: HeaderMap) -> Response {
             // LMS stalls are reported: {"lms":"busy"|"ok"} on /v1/events, 503 {"busy":true}
             // from /v1/rpc while busy, and keepalives on /v1/player ("keepalive" at sign-in).
             "lms_busy": true,
+            // LMS 9's works can be asked for through /v1/rpc: the `works` query, and
+            // `work_id` on `albums` and `titles` (classical music, issue #56).
+            "works": true,
         },
     }))
     .into_response()

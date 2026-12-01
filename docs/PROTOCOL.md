@@ -48,7 +48,7 @@ Accounts live in the gateway (spec D12). Every `/v1/auth/*` request must carry `
 | `POST /v1/auth/pair` | `{"code","device_name"}`, plus the optional client fields | Same, with `refresh_token` in the body (native apps) |
 | `POST /v1/auth/refresh` | none (cookie), or `{"refresh_token"}`; either may add the optional client fields | A new access token and a **rotated** refresh token |
 | `POST /v1/auth/logout` | bearer access token | 204; revokes this device and ends its sessions. Sends `Clear-Site-Data: "cache"` |
-| `GET /v1/me` | bearer access token | `{user, device, protocol, features}` (`protocol`: the gateway's player-protocol version, 2 since plugin 0.7.3, see *Versions*; `features.analysis`: the server offers track analysis; `features.resume_grace`: the player socket's sign-in takes `grace`; `features.change_password`: `POST /v1/account/password` is there; `features.devices`: *Your devices* (`GET /v1/devices` and friends) is there; `features.save_queue`: `POST /v1/players/{player}/queue/save` is offered) |
+| `GET /v1/me` | bearer access token | `{user, device, protocol, features}` (`protocol`: the gateway's player-protocol version, 2 since plugin 0.7.3, see *Versions*; `features.analysis`: the server offers track analysis; `features.resume_grace`: the player socket's sign-in takes `grace`; `features.change_password`: `POST /v1/account/password` is there; `features.devices`: *Your devices* (`GET /v1/devices` and friends) is there; `features.save_queue`: `POST /v1/players/{player}/queue/save` is offered; `features.works`: the works queries of [Browse and control](#browse-and-control-post-v1rpc) are let through, plugin 0.9.0) |
 | `GET /v1/account` | bearer access token | `{username, role, totp_enabled, downloads: {enabled, formats}}` (`formats`: what this user may download that this server can produce; see [Downloads](#downloads)) |
 | `POST /v1/account/totp/setup` | `{"password"}` | `{secret, uri, qr_svg}`: a new secret, active once confirmed. A wrong password is 403 `{"error":"the current password or two-step code is wrong"}` (401 before 2026-11-12) and counts towards a lockout of its own (per user and device), separate from sign-in |
 | `POST /v1/account/totp/confirm` | `{"code"}` | 204; two-step is now on. A wrong code is 400 with the reason |
@@ -368,7 +368,7 @@ Response: `{"result": {...}}`, or `{"error": "<reason>"}` with one of these stat
 
 | Group | Allowed |
 |---|---|
-| Library (no player) | `artists`, `albums`, `titles`/`tracks`, `genres`, `years`, `search`, `musicfolder`, `libraries` (no arguments), `playlists` (list, tracks), `favorites items`, `apps`, `radios`, `players`, `serverstatus`, `syncgroups ?` |
+| Library (no player) | `artists`, `albums`, `titles`/`tracks`, `genres`, `years`, `works` (LMS 9's classical works, see below), `search`, `musicfolder`, `libraries` (no arguments), `playlists` (list, tracks), `favorites items`, `apps`, `radios`, `players`, `serverstatus`, `syncgroups ?` |
 
 Library browse parameters ("My Music"), and the values each takes:
 
@@ -380,10 +380,15 @@ Library browse parameters ("My Music"), and the values each takes:
 | `folder_id` | `musicfolder` | one id, digits only. Never `url:` or a path: LMS would read (or scan) that location |
 | `role_id` | `artists`, `albums` | one of `ALBUMARTIST`, `ARTIST`, `COMPOSER`, `CONDUCTOR`, `BAND`, `TRACKARTIST` (LMS fails outright on a role it doesn't know) |
 | `compilation` | `albums` | `0` or `1` |
+| `work_id` | `works` (ids); `albums`, `titles` (one id) | digits. On `albums` it asks for the recordings of a work (a row per album and performance), on `titles` for a work's tracks. LMS's `-1` ("every work") is refused |
+| `composer_id` | `albums` (with `work_id`) | one id, digits |
+| `search` | `works` | free text, as for the other lists |
 | `library_id` | `albums`, `artists`, `titles`, `genres`, `years` | an LMS virtual library id: 1–32 hex digits |
 | `sort` | `albums`, `titles` | `album`, `artflow`, `artistalbum`, `yearalbum`, `yearartistalbum`, `new`, `random`, `title`, `tracknum`, `albumtrack`, `artisttrack`, `id` |
 | `hasAlbums` | `years` | `0` or `1` |
 | `tags` | all of them | letters and digits only |
+
+**Classical works** (plugin 0.9.0; `"works": true` under `features` in `GET /v1/me`; LMS 9.0 or later). `works <start> <count>` takes `search`, `artist_id`, `album_id`, `genre_id`, `work_id` (ids), `year`, `role_id`, `library_id` and `tags`, and answers `works_loop` rows of `work_id`, `work`, `composer`, `composer_id`, `album_id` (a comma list) and `artwork_track_id`; LMS's `favorites_url` for a work is stripped like every other. Two of LMS's own work parameters are refused: `performance:` on `titles` (free text; clients ask for a work's tracks on an album and keep the performance they want) and `ignore_work_tracks:`. `sort:sql=…`, which LMS would paste into its query, was never in the `sort` vocabulary. `playlistcontrol` takes no `work_id:`: clients play a work by its track ids. Tags `b` (work), `h` (grouping) and `1` (performance) on `titles` and `status` need nothing new: tags were always letters and digits.
 
 A `musicfolder` answer lists each entry's `url` (its path on the server): it is stripped like every `url`, and a name that holds a path is dropped (see the response filter below).
 | Player (permitted players only) | `status`, `play`, `pause`, `stop`, `mode ?`, `time`, `power`, `sleep`, `mixer volume/muting`, `playlist index/jump/move/delete/clear/shuffle/repeat/tracks ?`, `playlistcontrol cmd:load/add/insert/delete` with exactly one id selector, `sync` with another permitted player, `favorites playlist play/add/insert item_id:…`; Don't Stop The Music: `dontstopthemusicsetting` (exactly that), and `playerpref plugin.dontstopthemusic:provider <token>|0|?` (the token is letters, digits and `_`, starting with a letter, at most 64); for the device's own player only, `playerpref digitalVolumeControl 0|1|?` (LMS's *Volume Control*: `0` is "Output level is fixed at 100%", `1` enables volume control; no other `playerpref`, and never for another player, permitted or not); Random Mix (part of LMS): `randomplay <tracks\|albums\|contributors\|artists\|year\|works> [genre_id:<id>]`, `randomplay disable` and `randomplayisactive` (see below) |

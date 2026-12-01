@@ -296,6 +296,13 @@ pub fn fake_rpc_result(cmd: &str) -> serde_json::Value {
         "titles" => {
             json!({"count": 1, "titles_loop": [{"id": 1, "title": "T", "url": "file:///srv/music/x/1.flac"}]})
         }
+        // LMS 9's works: each row carries a "favourite" URL in LMS's database syntax.
+        "works" => json!({"count": 1, "works_loop": [{
+            "work_id": 2, "work": "Symphony No. 5", "composer": "A Composer", "composer_id": "7",
+            "album_id": "2,3", "textkey": "A",
+            "favorites_url": "db:work.title=Symphony%20No.%205&composer.name=A%20Composer",
+            "favorites_title": "A Composer: Symphony No. 5"
+        }]}),
         // The music folder: every entry carries its file URL, i.e. its path on the server.
         "musicfolder" => json!({"count": 3, "folder_loop": [
             {"id": 11, "filename": "Jazz", "type": "folder", "url": "file:///srv/music/Jazz"},
