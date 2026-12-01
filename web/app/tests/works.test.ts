@@ -4,6 +4,7 @@
 // trusting their shape, and nothing hostile throws.
 import { readFileSync } from 'node:fs';
 import {
+	MAX_LIST_CHARS,
 	MAX_PERFORMERS,
 	MAX_TEXT,
 	albumCount,
@@ -208,7 +209,7 @@ test('recordings are a row per album and performance', () => {
 	expect(got[1]!.performers).toEqual([]);
 	// Hostile values: no year, no performance, no performers, never a throw.
 	const odd = parseRecordings({ albums_loop: [{ album_id: '4', album: { x: 1 }, year: 'MCMLV', performance: ['1955'], artists: 12, artist_ids: 'x' }] });
-	expect(odd).toStrictEqual([{ albumId: 4, album: '', year: null, performance: null, performers: [{ name: '12', artistId: null }], artwork: null }]);
+	expect(odd).toStrictEqual([{ albumId: 4, album: '', year: null, performance: null, performers: [], artwork: null }]);
 	for (const v of [null, 'x', { albums_loop: 'x' }, { albums_loop: [null, 1, []] }]) expect(parseRecordings(v)).toEqual([]);
 	expect(parseRecordings({ albums_loop: [{ id: 1, year: 0 }, { id: 2, year: 10_000 }, { id: 3, year: '1999' }] }).map((r) => r.year)).toEqual([null, null, 1999]);
 });
@@ -227,15 +228,25 @@ test('a name with a comma is kept whole and cannot be followed', () => {
 	expect(performersOf(null, '1')).toEqual([]);
 	expect(performersOf(' , ,', '1,2,3')).toEqual([]);
 	expect(performersOf({ a: 1 }, [1])).toEqual([]);
-	// A flood of names is bounded: at most MAX_PERFORMERS of them…
+	// A number is no list of names.
+	expect(performersOf(7, 7)).toEqual([]);
+	// A flood of names is bounded: at most MAX_PERFORMERS of them, each name once…
 	const list = (n: number) => [Array.from({ length: n }, (_, i) => `N${i}`).join(','), Array.from({ length: n }, (_, i) => String(i + 1)).join(',')] as const;
-	expect(performersOf(...list(100))).toHaveLength(MAX_PERFORMERS);
-	// …and text past MAX_TEXT characters is cut off (as all LMS text is), so a list longer than
-	// that no longer lines up with its ids: one name, no id, still bounded.
-	const flood = performersOf(...list(500));
-	expect(flood).toHaveLength(1);
-	expect(flood[0]!.artistId).toBeNull();
-	expect(flood[0]!.name.length).toBeLessThan(2 * MAX_TEXT);
+	expect(performersOf(...list(500))).toHaveLength(MAX_PERFORMERS);
+	expect(performersOf(`${'Same,'.repeat(30)}Other`, Array.from({ length: 31 }, (_, i) => i + 1).join(','))).toEqual([
+		{ name: 'Same', artistId: 1 },
+		{ name: 'Other', artistId: 31 },
+	]);
+	// …and a list too long to be LMS's is cut before it is split, and shown as one bounded
+	// line that can't be followed.
+	const huge = performersOf('Name,'.repeat(100_000), '1,'.repeat(100_000));
+	expect(huge).toHaveLength(1);
+	expect(huge[0]!.artistId).toBeNull();
+	expect([...huge[0]!.name].length).toBeLessThanOrEqual(MAX_TEXT);
+	// Cut by characters, not UTF-16 units: a list of exactly MAX_LIST_CHARS astral characters is whole.
+	const astral = '𝄞'.repeat(MAX_LIST_CHARS - 2) + ',B';
+	expect(performersOf(astral, '1,2').map((p) => p.artistId)).toEqual([1, 2]);
+	expect(performersOf(astral + 'C', '1,2').map((p) => p.artistId)).toEqual([null]);
 	// Control characters are gone from names.
 	expect(performersOf('A\u0007B,C', '1,2')).toEqual([
 		{ name: 'AB', artistId: 1 },

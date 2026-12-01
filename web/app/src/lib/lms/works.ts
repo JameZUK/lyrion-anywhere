@@ -77,6 +77,8 @@ export const MAX_TEXT = 1024;
 export const MAX_ALBUMS_COUNTED = 10_000;
 /** Most performers kept for one recording. */
 export const MAX_PERFORMERS = 20;
+/** Most characters of LMS's performer list that are looked at. */
+export const MAX_LIST_CHARS = 8192;
 /** Most rows read from one answer (the gateway pages at 500; this only bounds a confused one). */
 export const MAX_ROWS = 10_000;
 /** The largest id taken (as the Rust side's, within what JavaScript holds exactly). */
@@ -200,20 +202,34 @@ export function worksCount(v: unknown): number {
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Where a string's first `max` characters (code points, as Rust counts them) end. */
+function cutAt(s: string, max: number): number {
+	if (s.length <= max) return s.length;
+	let n = 0;
+	for (let i = 0; i < s.length; n++) {
+		if (n === max) return i;
+		i += s.codePointAt(i)! > 0xffff ? 2 : 1;
+	}
+	return s.length;
+}
+
 /**
  * LMS's comma lists of names and ids, paired. A name with a comma in it breaks the list apart;
- * when the two lists then differ in length the names are kept whole, without ids.
+ * when the two lists then differ in length the names are kept whole, without ids. The list is
+ * bounded before it is split (LMS's own is a handful of names): one cut short is shown as one
+ * bounded line.
  */
 export function performersOf(names: unknown, ids: unknown): Performer[] {
-	const all = textOf(names);
-	if (all === null) return [];
-	const split = all
+	if (typeof names !== 'string') return [];
+	const cut = cutAt(names, MAX_LIST_CHARS);
+	const split = names
+		.slice(0, cut)
 		.split(',')
-		.map((s) => s.trim())
+		.map((n) => cleanText(n).trim())
 		.filter(Boolean);
 	let idList: (number | null)[] = [];
 	if (typeof ids === 'string') {
-		idList = ids.split(',').map((p) => {
+		idList = ids.split(',', MAX_LIST_CHARS).map((p) => {
 			const t = p.trim();
 			if (!/^[+-]?\d{1,20}$/.test(t)) return null;
 			const n = Number(t);
@@ -222,16 +238,16 @@ export function performersOf(names: unknown, ids: unknown): Performer[] {
 	} else if (typeof ids === 'number') {
 		idList = [positiveId(ids)];
 	}
-	if (split.length && split.length === idList.length) {
+	if (!split.length) return [];
+	if (cut === names.length && split.length === idList.length) {
 		const out: Performer[] = [];
-		for (let i = 0; i < Math.min(split.length, MAX_PERFORMERS); i++) {
+		for (let i = 0; i < split.length && out.length < MAX_PERFORMERS; i++) {
 			const name = split[i]!;
 			if (!out.some((p) => sameName(p.name, name))) out.push({ name, artistId: idList[i]! });
 		}
 		return out;
 	}
-	const whole = split.join(', ');
-	return whole ? [{ name: whole, artistId: null }] : [];
+	return [{ name: cleanText(split.join(', ')), artistId: null }];
 }
 
 /** Text that says something (not trimmed), or null. */

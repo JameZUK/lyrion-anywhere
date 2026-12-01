@@ -1153,18 +1153,6 @@
   ]
  },
  {
-  "player": false,
-  "cmd": [
-   "titles",
-   0,
-   500,
-   "tags:adtlcJKjfxAbh1",
-   "sort:tracknum",
-   "album_id:7",
-   "work_id:4"
-  ]
- },
- {
   "player": true,
   "cmd": [
    "playlistcontrol",

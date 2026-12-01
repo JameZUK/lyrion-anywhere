@@ -160,8 +160,8 @@ export const albumTracks = (album: number): Command => ['titles', 0, 500, ALBUM_
 
 // --- classical works (LMS 9+; see works.ts) ----------------------------------------------
 // Ids and a search term only: LMS's `performance:` (free text), `ignore_work_tracks:`,
-// `sort:sql=…` and `playlistcontrol … work_id:` are never sent (the gateway refuses them). A
-// work is played by its tracks' ids.
+// `sort:sql=…`, `titles … work_id:` and `playlistcontrol … work_id:` are never sent (the
+// gateway refuses them). A work is played by its tracks' ids.
 
 /** Does the library (or one virtual library) have any works? LMS's `count` says how many. */
 export const worksCount = (library?: string | null): Command => ['works', 0, 1, ...filterParams({ library }, ['library'])];
@@ -176,17 +176,13 @@ export const composerWorks = (artist: number, library?: string | null): Command 
 ];
 /** One work by its id. */
 export const workById = (work: number): Command => ['works', 0, 1, `work_id:${id(work)}`];
-/** The recordings of a work: a row per album and performance. */
+/**
+ * The recordings of a work: a row per album and performance. A recording's tracks are then
+ * picked from its album's (`albumTracks`, see works.ts › recordingTracks): LMS's `titles …
+ * work_id:` answers only the tracks that name no performance, and the gateway refuses it.
+ */
 export const workRecordings = (work: number, library?: string | null): Command => [
 	'albums', 0, 500, RECORDING_TAGS, `work_id:${id(work)}`, ...filterParams({ library }, ['library']),
-];
-/**
- * A work's tracks on one album, in order. LMS answers only the tracks that name no
- * performance here, so the app picks a recording's tracks from `albumTracks` instead (see
- * works.ts › recordingTracks); kept, in step with the Rust side, for the shape it pins.
- */
-export const recordingTracks = (work: number, album: number): Command => [
-	'titles', 0, 500, ALBUM_TRACK_TAGS, 'sort:tracknum', `album_id:${id(album)}`, `work_id:${id(work)}`,
 ];
 export const search = (term: string, n = 20): Command => ['search', 0, count(n), `term:${text(term)}`];
 /** One search for artists, albums and tracks at once (`extended:1` adds their counts). */

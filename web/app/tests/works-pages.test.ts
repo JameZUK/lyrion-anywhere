@@ -365,6 +365,9 @@ test('a recording of two performances on one album plays only its own tracks', a
 	await fireEvent.click(await within(first).findByRole('menuitem', { name: /Play next/ }));
 	await waitFor(() => expect(sent('playlistcontrol')).toHaveLength(2));
 	expect(sent('playlistcontrol')[1]).toEqual(['playlistcontrol', 'cmd:insert', 'track_id:301,302']);
+	// The tracks came from the album's list: never `titles … work_id:` (LMS would leave out
+	// every track that names a performance).
+	expect(sent('titles').every((c) => !c.some((a) => /^(work_id|performance):/.test(String(a))))).toBe(true);
 });
 
 test("a recording's row opens its album with that group in view", async () => {

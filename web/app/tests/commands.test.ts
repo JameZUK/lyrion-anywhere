@@ -141,7 +141,6 @@ const examples = [
 	{ player: false, cmd: c.workById(4) },
 	{ player: false, cmd: c.workRecordings(4) },
 	{ player: false, cmd: c.workRecordings(4, '1a2b3c4d') },
-	{ player: false, cmd: c.recordingTracks(4, 7) },
 	...c.placeTracks([101, 102, 103], 'play').map((cmd) => ({ player: true, cmd })),
 	...c.placeTracks([101, 102, 103], 'next').map((cmd) => ({ player: true, cmd })),
 	...c.placeTracks([101, 102, 103], 'add').map((cmd) => ({ player: true, cmd })),
@@ -399,7 +398,8 @@ test('works commands have exactly the shapes the Rust side sends', () => {
 	expect(c.workById(12)).toEqual(['works', 0, 1, 'work_id:12']);
 	expect(c.workRecordings(12)).toEqual(['albums', 0, 500, 'tags:lyaaSSj', 'work_id:12']);
 	expect(c.workRecordings(12, 'abc')).toEqual(['albums', 0, 500, 'tags:lyaaSSj', 'work_id:12', 'library_id:abc']);
-	expect(c.recordingTracks(12, 3)).toEqual(['titles', 0, 500, c.ALBUM_TRACK_TAGS, 'sort:tracknum', 'album_id:3', 'work_id:12']);
+	// No command for a work's tracks on an album: they are picked from the album's tracks.
+	expect('recordingTracks' in c).toBe(false);
 	// The album's tracks carry roles, work, grouping and performance; status and queue the work.
 	expect(c.albumTracks(3)).toEqual(['titles', 0, 500, 'tags:adtlcJKjfxAbh1', 'sort:tracknum', 'album_id:3']);
 	for (const t of ['A', 'b', 'h', '1']) expect(c.ALBUM_TRACK_TAGS).toContain(t);
@@ -415,8 +415,7 @@ test('works commands refuse anything that is not an id', () => {
 		expect(() => c.composerWorks(n), String(v)).toThrow(RangeError);
 		expect(() => c.workById(n), String(v)).toThrow(RangeError);
 		expect(() => c.workRecordings(n), String(v)).toThrow(RangeError);
-		expect(() => c.recordingTracks(n, 3), String(v)).toThrow(RangeError);
-		expect(() => c.recordingTracks(12, n), String(v)).toThrow(RangeError);
+		expect(() => c.albumTracks(n), String(v)).toThrow(RangeError);
 		expect(() => c.placeTracks([101, n], 'play'), String(v)).toThrow(RangeError);
 	}
 	// Ids given as digit strings are numbers once checked (as everywhere else).
@@ -438,7 +437,7 @@ test('no works command carries a parameter the gateway refuses', () => {
 		c.composerWorks(7, '1a2b'),
 		c.workById(12),
 		c.workRecordings(12, '1a2b'),
-		c.recordingTracks(12, 3),
+		c.albumTracks(3),
 		...c.placeTracks([1, 2, 3], 'play'),
 		...c.placeTracks([1, 2, 3], 'next'),
 		...c.placeTracks([1, 2, 3], 'add'),
@@ -455,6 +454,19 @@ test('no works command carries a parameter the gateway refuses', () => {
 	}
 	// The search text is one argument: nothing in it becomes a parameter of its own.
 	expect(c.works(0, 10, 'performance:1955 sort:sql=x')).toEqual(['works', 0, 10, 'search:performance:1955 sort:sql=x']);
+});
+
+// LMS answers `titles … work_id:` with only the tracks that name no performance (a recording
+// of two performances on one album came back empty), so the gateway refuses `work_id` there:
+// a recording's tracks are picked from its album's. No command the app builds may carry it.
+test('no command the app builds asks for tracks or plays by work', () => {
+	const built = [...examples.map((e) => e.cmd), c.albumTracks(15), c.workRecordings(1), c.workById(1)];
+	expect(built.some((cmd) => cmd[0] === 'works')).toBe(true);
+	for (const cmd of built) {
+		if (cmd[0] === 'titles' || cmd[0] === 'tracks' || cmd[0] === 'playlistcontrol') {
+			expect(cmd.filter((a) => /^(work_id|performance|ignore_work_tracks):/.test(String(a))), JSON.stringify(cmd)).toEqual([]);
+		}
+	}
 });
 
 test('a work plays by its track ids: Play, Play next and Add to queue, in lists the gateway takes', () => {
