@@ -1,0 +1,1 @@
+Android Auto works: up to 1.18.0 the app turned every car away as it connected, so Android Auto listed it and only showed a spinner. Nothing else changes. Needs plugin 0.7.3 or later, as 1.17.0 did.
