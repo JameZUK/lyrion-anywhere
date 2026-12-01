@@ -320,8 +320,34 @@ internal fun NowPlayingMeta(
     rating: (@Composable () -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
     below: (@Composable () -> Unit)? = null,
+    /** A track of a work (issue #56): the work, above the title (which is then the movement). */
+    work: String? = null,
+    /** Open the work's page (null: the work isn't a link). */
+    onWork: (() -> Unit)? = null,
+    /** Who performs the work's track, under the composer. */
+    performers: String? = null,
 ) {
     Column(modifier.fillMaxWidth().testTag("now-playing-meta")) {
+        work?.takeIf { it.isNotBlank() }?.let { w ->
+            Text(
+                w,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                // A link: underlined, so it doesn't rely on colour alone.
+                textDecoration = if (onWork != null) androidx.compose.ui.text.style.TextDecoration.Underline else null,
+                modifier = Modifier.fillMaxWidth().testTag("now-playing-work").then(
+                    if (onWork != null) {
+                        Modifier.heightIn(min = 48.dp)
+                            .clickable(onClickLabel = stringResource(R.string.open_work), onClick = onWork)
+                            .padding(vertical = 12.dp)
+                    } else {
+                        Modifier
+                    },
+                ),
+            )
+        }
         // The rating sits beside both lines (not in the title's), so it costs no height.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -348,6 +374,16 @@ internal fun NowPlayingMeta(
                         Spacer(Modifier.width(8.dp))
                         badge()
                     }
+                }
+                performers?.takeIf { it.isNotBlank() }?.let { p ->
+                    Text(
+                        p,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("now-playing-performers"),
+                    )
                 }
             }
             if (rating != null) Column(horizontalAlignment = Alignment.CenterHorizontally) { rating() }

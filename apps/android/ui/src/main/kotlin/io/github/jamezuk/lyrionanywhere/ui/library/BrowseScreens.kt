@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Piano
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Search
@@ -123,6 +124,9 @@ enum class LibraryDestination(val label: Int, val icon: ImageVector) {
 
     /** Albums in a random order (a sort of Albums; Home's Random albums lead there). */
     RANDOM(R.string.lib_random, Icons.Outlined.Shuffle),
+
+    /** Classical works (issue #56), only when the server has them and the library holds some. */
+    WORKS(R.string.lib_works, Icons.Outlined.Piano),
 }
 
 /** The Library's sections, then the ways to browse (Random is a sort of Albums). */
@@ -155,12 +159,15 @@ fun LibraryScreen(
     onChooseLibrary: (String?) -> Unit,
     onOpen: (LibraryDestination) -> Unit,
     modifier: Modifier = Modifier,
+    /** Offer Works (after Artists): the server has works and this library holds some (issue #56). */
+    showWorks: Boolean = false,
 ) {
+    val sections = if (showWorks) SECTIONS.flatMap { if (it == LibraryDestination.ARTISTS) listOf(it, LibraryDestination.WORKS) else listOf(it) } else SECTIONS
     LazyColumn(modifier.fillMaxSize().testTag("library"), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (libraries.isNotEmpty()) {
             item { LibraryPicker(libraries, chosenLibrary, onChooseLibrary) }
         }
-        items(SECTIONS) { d -> DestinationRow(d, onOpen) }
+        items(sections) { d -> DestinationRow(d, onOpen) }
         item { SectionHeader(stringResource(R.string.section_browse)) }
         items(BROWSE) { d -> DestinationRow(d, onOpen) }
     }

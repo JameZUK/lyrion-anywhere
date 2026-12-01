@@ -1540,6 +1540,51 @@ class PlayerViewModel(
     }
 
     /**
+     * Play exactly these library tracks, in order, on the selected player (a work on an
+     * album, or one recording of a work: issue #56). Play replaces the queue and starts at
+     * the first; Play next puts them, in order, right after the current track; Add to queue
+     * puts them at the end. They go by track id, as the rest of the app plays tracks; LMS's
+     * own work selector is never used. Ids that can't be library tracks are left out.
+     */
+    fun enqueueTracks(ids: List<Long>, placement: Placement) {
+        val id = _state.value.selectedId
+        if (id == null) {
+            _messages.trySend(PlayerMessage.NoPlayer)
+            return
+        }
+        if (!_state.value.gate.other) return
+        val tracks = ids.filter { it > 0 }.take(MAX_TRACK_LIST)
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val before = if (placement == Placement.PLAY_NEXT) (players.status(id) as? ApiResult.Ok)?.value else null
+            val r: ApiResult<Unit> = when (placement) {
+                Placement.PLAY_NOW -> players.loadTrackList(id, tracks, 0)
+                // Each goes in right after the current track, so the last goes in first.
+                Placement.PLAY_NEXT -> sendEach(tracks.asReversed()) { players.enqueue(id, Selection.Track(it), Placement.PLAY_NEXT) }
+                Placement.ADD_TO_QUEUE -> sendEach(tracks) { players.enqueue(id, Selection.Track(it), Placement.ADD_TO_QUEUE) }
+            }
+            when (r) {
+                is ApiResult.Ok -> {
+                    _messages.trySend(PlayerMessage.Queued(placement))
+                    if (before != null) trackPlayNext(id, before)
+                    if (placement == Placement.PLAY_NOW) _state.update { if (it.selectedId == id) it.copy(upNext = null) else it }
+                }
+                is ApiResult.Err -> _messages.trySend(PlayerMessage.Failed(r.error))
+            }
+            refreshStatus()
+        }
+    }
+
+    /** Send one command per track, in order, stopping at the first that fails. */
+    private suspend fun sendEach(ids: List<Long>, send: suspend (Long) -> ApiResult<Unit>): ApiResult<Unit> {
+        for (t in ids) {
+            val r = send(t)
+            if (r is ApiResult.Err) return r
+        }
+        return ApiResult.Ok(Unit)
+    }
+
+    /**
      * After a Play next from this device: what went in right after the current track joins
      * Up next. Best effort: worked out from the queue's length before and after; if the
      * player moved on meanwhile it is dropped, and if nothing shows yet it isn't tracked.
@@ -1801,6 +1846,9 @@ class PlayerViewModel(
 
         /** "Clear upcoming" takes out at most this many tracks; beyond it, Clear all is offered. */
         const val CLEAR_UPCOMING_MAX = 100
+
+        /** The most tracks [enqueueTracks] sends (a recording or a work's run is a page, 500, at most). */
+        const val MAX_TRACK_LIST = 500
 
         /** While clearing, the player's position is checked again this often (tracks). */
         private const val STATUS_CHECK_EVERY = 10

@@ -54,6 +54,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ import io.github.jamezuk.lyrionanywhere.core.AlbumSort
 import io.github.jamezuk.lyrionanywhere.core.Artist
 import io.github.jamezuk.lyrionanywhere.core.Placement
 import io.github.jamezuk.lyrionanywhere.core.Track
+import io.github.jamezuk.lyrionanywhere.core.TrackGroup
 import io.github.jamezuk.lyrionanywhere.ui.R
 import io.github.jamezuk.lyrionanywhere.ui.components.OverflowRow
 import io.github.jamezuk.lyrionanywhere.ui.components.RowAction
@@ -467,6 +469,10 @@ data class AlbumActions(
     val onSimilar: (io.github.jamezuk.lyrionanywhere.core.MenuItem) -> Unit = {},
     /** Play a track next or add it to the queue (its row's swipes); null: no swipes. */
     val onQueueTrack: ((Track, Placement) -> Unit)? = null,
+    /** Play exactly a group's tracks (a work or grouping, issue #56); null: no group buttons. */
+    val onPlayGroup: ((TrackGroup, Placement) -> Unit)? = null,
+    /** Open a work's page (id, title); null while works can't be browsed (headings aren't links). */
+    val onWork: ((Long, String) -> Unit)? = null,
 )
 
 /** The album page: large art, details, Play/Shuffle/Add/More, and tracks by disc. */
@@ -477,6 +483,9 @@ fun AlbumScreen(
     modifier: Modifier = Modifier,
     /** The album's review (X5), when there is one. */
     review: String? = null,
+    /** Open at this work's group (a recording opened from the work's page), and its performance. */
+    focusWork: Long? = null,
+    focusPerformance: String? = null,
 ) {
     when (state) {
         Loadable.Loading -> LoadingState(modifier)
@@ -484,9 +493,20 @@ fun AlbumScreen(
         is Loadable.Ready -> {
             val d = state.value
             val album = d.album
+            val rows = remember(d) { d.rows }
+            val list = rememberLazyListState()
+            // Once: a recording opened from its work's page starts at that work's group.
+            var focused by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(d, focusWork) {
+                if (focused || focusWork == null) return@LaunchedEffect
+                focused = true
+                // The header is the list's first item; the rows follow it.
+                d.rowOfWork(focusWork, focusPerformance)?.let { list.scrollToItem(1 + it) }
+            }
             ArtTinted(album?.artwork) {
                 LazyColumn(
                     modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    state = list,
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     item {
@@ -529,24 +549,35 @@ fun AlbumScreen(
                     if (d.tracks.isEmpty()) {
                         item { EmptyState(stringResource(R.string.no_tracks), Modifier.padding(24.dp)) }
                     }
-                    val discs = d.discs
-                    discs.forEach { disc ->
-                        if (disc.number != null) {
-                            item(key = "disc-${disc.number}") {
-                                SectionHeader(stringResource(R.string.disc_number, disc.number))
-                            }
-                        }
-                        items(disc.tracks, key = { t -> "${disc.number}-${t.id}-${t.trackNumber}-${t.title}" }) { track ->
-                            val queue = actions.onQueueTrack?.takeIf { track.id != null }
-                            BrowseSwipe(queue?.let { q -> { p: Placement -> q(track, p) } }) { m ->
-                                TrackRow(
-                                    track,
-                                    onClick = { actions.onPlayTrack(track) },
-                                    showArtist = d.variousArtists,
-                                    onMore = More.track(track)?.let { r -> { actions.onMore(r) } },
-                                    modifier = m,
-                                    downloaded = track.id != null && track.id in actions.downloaded,
+                    // Discs and tracks; with works or groupings (issue #56), their headings too.
+                    items(rows, key = { it.key }) { row ->
+                        when (row) {
+                            is AlbumRow.DiscHeading -> SectionHeader(stringResource(R.string.disc_number, row.number))
+                            is AlbumRow.GroupHeading -> {
+                                val g = row.group
+                                val workId = g.workId
+                                val work = g.work
+                                GroupHeading(
+                                    g,
+                                    continued = row.continued,
+                                    onWork = actions.onWork?.takeIf { workId != null && !work.isNullOrBlank() }?.let { open -> { open(workId!!, work!!) } },
+                                    onPlay = actions.onPlayGroup?.let { play -> { p: Placement -> play(g, p) } },
                                 )
+                            }
+                            is AlbumRow.Break -> GroupBreak()
+                            is AlbumRow.TrackItem -> {
+                                val track = row.track
+                                val queue = actions.onQueueTrack?.takeIf { track.id != null }
+                                BrowseSwipe(queue?.let { q -> { p: Placement -> q(track, p) } }) { m ->
+                                    TrackRow(
+                                        track,
+                                        onClick = { actions.onPlayTrack(track) },
+                                        showArtist = d.variousArtists,
+                                        onMore = More.track(track)?.let { r -> { actions.onMore(r) } },
+                                        modifier = m,
+                                        downloaded = track.id != null && track.id in actions.downloaded,
+                                    )
+                                }
                             }
                         }
                     }
@@ -588,6 +619,8 @@ fun TrackRow(
     badge: (@Composable () -> Unit)? = null,
     /** Downloaded: the one "available offline" mark (when no other [badge] is given). */
     downloaded: Boolean = false,
+    /** Put the track's work (issue #56), when it has one, before the artist on the second line (the queue). */
+    showWork: Boolean = false,
 ) {
     val playLabel = stringResource(R.string.play_track)
     val title = track.title.ifEmpty { stringResource(R.string.unknown_track) }
@@ -622,7 +655,10 @@ fun TrackRow(
                 )
             }
         },
-        supportingContent = track.artist?.takeIf { showArtist }?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        supportingContent = listOfNotNull(
+            track.work?.trim()?.takeIf { showWork && it.isNotEmpty() },
+            track.artist?.takeIf { showArtist },
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (badge != null) badge() else if (downloaded) io.github.jamezuk.lyrionanywhere.ui.components.OfflineMark(Modifier.testTag("offline-mark"))
@@ -672,6 +708,9 @@ fun ArtistScreen(
     modifier: Modifier = Modifier,
     /** The artist's biography and photo (X5), once loaded. */
     info: io.github.jamezuk.lyrionanywhere.core.ArtistInfo? = null,
+    /** Their works as composer (issue #56): a *Works* section when there are any. */
+    works: List<io.github.jamezuk.lyrionanywhere.core.Work> = emptyList(),
+    onWork: (io.github.jamezuk.lyrionanywhere.core.Work) -> Unit = {},
 ) {
     when (state) {
         Loadable.Loading -> LoadingState(modifier)
@@ -712,6 +751,9 @@ fun ArtistScreen(
                             ExpandableInfo(stringResource(R.string.info_biography), bio, Modifier.padding(horizontal = 16.dp))
                         }
                     }
+                    }
+                    if (works.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "works") { WorksSection(works, onWork) }
                     }
                     if (d.albums.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { EmptyState(stringResource(R.string.no_albums)) }
