@@ -37,6 +37,11 @@ interface PlaybackHost {
     /** What the car's browse tree reads and plays (none: no Android Auto). */
     val autoSource: io.github.jamezuk.lyrionanywhere.playback.auto.AutoSource? get() = null
 
+    /** The grammar of the ids the car's tree hands out and takes back: the Rust layer's.
+     *  (A seam for the service's JVM tests, which have no native library.) */
+    val autoCodec: io.github.jamezuk.lyrionanywhere.playback.auto.NodeCodec
+        get() = io.github.jamezuk.lyrionanywhere.playback.auto.RustNodeCodec
+
     /** Where Android's refusals to keep playback in the foreground are noted (none: not noted). */
     val backgroundPlayback: io.github.jamezuk.lyrionanywhere.data.BackgroundPlayback? get() = null
 

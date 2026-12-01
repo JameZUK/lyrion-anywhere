@@ -13,9 +13,11 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.service.media.MediaBrowserService
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -61,7 +63,8 @@ import kotlinx.coroutines.launch
  * D20), or from the downloads when there's no server. So it is **exported**, and every
  * caller is checked in `onConnect` ([CallerPolicy]): Android Auto and the assistants only
  * with their release certificates, the system's own controllers, and this app; anything
- * else Media3 trusts gets transport controls only, and the rest is refused.
+ * else Media3 trusts gets transport controls only, and the rest is refused. A car binds
+ * before it can be checked ([onGetSession]); it is checked when it connects.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -134,7 +137,7 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         ready = true
-        catalogue = host.autoSource?.let { AutoCatalogue(it, ResourceLabels(this), art = host.autoArt) }
+        catalogue = host.autoSource?.let { AutoCatalogue(it, ResourceLabels(this), host.autoCodec, art = host.autoArt) }
         val requests = catalogue?.let { c -> PlayRequests { id, query -> c.play(id, query) } }
         audio = getSystemService(AudioManager::class.java)
         // Loudness compensation follows the phone's media volume while this phone plays.
@@ -363,8 +366,46 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** A platform media browser is binding right now (see [onGetSession]); main thread only. */
+    private var browserBinding = false
+
+    /**
+     * Android Auto, Android Automotive's media centre and the assistants reach the library
+     * as platform media browsers. When one binds, nobody knows yet who it is: Media3 asks
+     * for the session with a stand-in caller, and learns the real package and uid only
+     * when the browser connects.
+     */
+    override fun onBind(intent: Intent?): IBinder? {
+        browserBinding = intent?.action == MediaBrowserService.SERVICE_INTERFACE
+        try {
+            return super.onBind(intent)
+        } finally {
+            browserBinding = false
+        }
+    }
+
+    /**
+     * The session for a caller, or none.
+     *
+     * - A caller that says who it is (a Media3 controller) is put to [CallerPolicy] here
+     *   already, and again when it connects.
+     * - A binding media browser cannot be ([onBind]). It gets the session's browser binder,
+     *   which answers nothing until the browser has connected; the connection is where its
+     *   real package and uid are put to the same policy (`onConnect` in [LibraryCallback]).
+     *
+     * Up to 1.18.0 the stand-in itself was put to the policy and refused, so no car could
+     * bind at all: Android Auto listed the app and never loaded it (#51).
+     */
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
-        session.takeIf { ready && access(controllerInfo) != CallerAccess.REJECT }
+        session.takeIf { ready && (unidentifiedBrowser(controllerInfo) || access(controllerInfo) != CallerAccess.REJECT) }
+
+    /**
+     * Media3's stand-in for a media browser that is binding: its name for a caller it cannot
+     * name, and no uid. Only during such a bind: the same name from anything with a uid,
+     * or at any other time, goes to the policy, which refuses it (no uid owns that package).
+     */
+    private fun unidentifiedBrowser(c: MediaSession.ControllerInfo) =
+        browserBinding && c.uid < 0 && c.packageName == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val result = super.onStartCommand(intent, flags, startId)
