@@ -60,8 +60,8 @@ pub mod sleep;
 pub mod stats;
 mod tls;
 pub mod transfer;
-pub mod works;
 mod transport;
+pub mod works;
 
 #[cfg(target_os = "android")]
 mod android;

@@ -2,6 +2,19 @@
 
 Dated entries, newest first.
 
+## 2026-12-01: dependency updates (Dependabot)
+
+Eight of the nine open pull requests, merged and checked here before pushing.
+
+- **Rust** (#63): tokio 1.54.1, hyper 1.13.0, bytes 1.12.2, log 0.4.35, clap 4.6.10, rubato 5.1.0, ureq 3.5.2 (ureq-proto 0.7.1), rustls-pki-types 1.16.0, webpki-root-certs 1.0.12, syn 3.0.10.
+- **Web** (#62): svelte 5.59.2, vite 8.4.0, vitest 5.1.2, svelte-check 4.7.8, @sveltejs/vite-plugin-svelte 7.3.2, tslib 2.9.1, @types/node 26.6.11.
+- **CI actions** (#58, #57, #32): taiki-e/install-action 2.90.11, EmbarkStudios/cargo-deny-action 2.1.5, gradle/actions/setup-gradle 6.4.1; each pinned commit was checked against its release tag.
+- **Build images** (#47, #48): `rust:1.99-alpine3.22` for the gateway and the release build; the digest was checked against the registry.
+- **Android** (#61, in part): Gradle 9.9.2, the Android Gradle plugin 9.5.3, CameraX 1.7.0, kotlinx-serialization 1.13.0 and Robolectric 4.18.1, with `gradle/verification-metadata.xml` refreshed from a clean cache. **The Compose update was held back** (the BOM stays at 2026.09.00): Compose 1.13 needs compile SDK 37.1, and the project builds against 37.0; that is a change of its own.
+- **Not merged:** TypeScript 7 (#18). SvelteKit and svelte-check accept only TypeScript 6 as yet.
+- **A test that failed now and then on busy runners** (`analysis::a_stalled_fetch_times_out_and_is_remembered`, last on #32): the 400 ms deadline it set for the stalled track also applied to the healthy track it finishes with, which then timed out too. The deadline is 2 s.
+- Checked on the merged tree: format, clippy, `cargo deny`, the whole workspace's tests, the core with every feature, the Opus decoder, the WebAssembly build and its tests, the web build, `npm audit`, the type check, the web tests, the three browser checks (two-step verification, history, the installed app's update), the plugin's tests, and the Android build, unit tests and lint.
+
 ## 2026-12-01: Android Auto never got past connecting (#51); two advisories; a database write on an async worker; Android 1.18.1, plugin 0.8.2
 
 - **Android: Android Auto listed the app and showed a spinner for ever** ([#51](https://github.com/JameZUK/lyrion-anywhere/issues/51)), in every release since the car support was written. A car is a platform media browser: it binds to the exported service and says who it is only when it then connects. At the bind Media3 asks the service for its session with a stand-in caller (the name `android.media.session.MediaController`, no uid), and the service put that stand-in to the caller policy, which refuses it as it must. So the bind returned nothing and no car reached the point where it is checked. For a browser's bind alone the service now hands over the session's browser binder, which answers nothing until the browser has connected; the connection is where the real package and uid meet the policy, as before. The same name at any other time, or from anything with a uid, is still refused. Who may connect has not changed.

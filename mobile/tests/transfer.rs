@@ -69,7 +69,7 @@ async fn playback_moves_by_grouping_then_leaving() {
         ]
     );
     let calls = since(&h, before);
-    let status = json!(["status", "-", "2", "tags:aAlcdeJKjNoqrsTIyx"]);
+    let status = json!(["status", "-", "2", "tags:aAlcdeJKjNoqrsTIyxbh1"]);
     assert_eq!(
         calls,
         vec![
@@ -235,7 +235,7 @@ async fn every_transfer_step_passes_the_gateway_only_between_permitted_players()
             (source.to_string(), json!(["sync", target])),
             (
                 target.to_string(),
-                json!(["status", "-", 1, "tags:aAlcdeJKjNoqrsTIyx"]),
+                json!(["status", "-", 1, "tags:aAlcdeJKjNoqrsTIyxbh1"]),
             ),
             (source.to_string(), json!(["sync", "-"])),
             (source.to_string(), json!(["stop"])),

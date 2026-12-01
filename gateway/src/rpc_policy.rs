@@ -1504,18 +1504,40 @@ mod tests {
         ok("", json!(["works", 0, 100, "search:symphony"]));
         ok(
             "",
-            json!(["works", 0, 100, "artist_id:7", "role_id:COMPOSER", "library_id:1a2b3c4d"]),
+            json!([
+                "works",
+                0,
+                100,
+                "artist_id:7",
+                "role_id:COMPOSER",
+                "library_id:1a2b3c4d"
+            ]),
         );
         ok("", json!(["works", 0, 1, "work_id:12"]));
         ok("", json!(["works", 0, 100, "genre_id:3", "tags:Z"]));
         ok("", json!(["albums", 0, 500, "tags:lyaaSSj", "work_id:12"]));
         ok(
             "",
-            json!(["albums", 0, 500, "tags:lyaaSSj", "work_id:12", "composer_id:7"]),
+            json!([
+                "albums",
+                0,
+                500,
+                "tags:lyaaSSj",
+                "work_id:12",
+                "composer_id:7"
+            ]),
         );
         ok(
             "",
-            json!(["titles", 0, 500, "tags:adtlcbh1", "sort:tracknum", "album_id:3", "work_id:12"]),
+            json!([
+                "titles",
+                0,
+                500,
+                "tags:adtlcbh1",
+                "sort:tracknum",
+                "album_id:3",
+                "work_id:12"
+            ]),
         );
         for bad in [
             // LMS's "every work" is not an id, and nothing rides along with one.
@@ -1545,7 +1567,13 @@ mod tests {
         denied(MINE, json!(["playlistcontrol", "cmd:load", "work_id:12"]));
         denied(
             MINE,
-            json!(["playlistcontrol", "cmd:load", "work_id:12", "album_id:3", "performance:1955"]),
+            json!([
+                "playlistcontrol",
+                "cmd:load",
+                "work_id:12",
+                "album_id:3",
+                "performance:1955"
+            ]),
         );
     }
 

@@ -650,7 +650,7 @@ async fn credits_indexes_and_search_pass_the_allow_list() {
             ]
         ]),
         json!(["", ["playlists", "0", "20", "search:road"]]),
-        json!([me, ["status", "0", "200", "tags:alcdJKjeti"]]),
+        json!([me, ["status", "0", "200", "tags:alcdJKjetib"]]),
     ] {
         assert!(calls.contains(&want), "{want} not sent");
     }

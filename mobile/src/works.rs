@@ -14,7 +14,7 @@
 use serde_json::Value;
 
 use crate::art::cover_key;
-use crate::model::{Track, int_of, loop_of, positive_id, text_of, total_of};
+use crate::model::{Track, clean_text, int_of, loop_of, positive_id, text_of, total_of};
 
 /// A work, as LMS has it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -88,6 +88,8 @@ pub struct WorkCredits {
 const MAX_ALBUMS_COUNTED: usize = 10_000;
 /// Most performers kept for one recording.
 const MAX_PERFORMERS: usize = 20;
+/// Most characters of LMS's performer list that are looked at.
+const MAX_LIST_CHARS: usize = 8192;
 
 fn work_from(w: &Value) -> Option<Work> {
     Some(Work {
@@ -135,28 +137,41 @@ pub(crate) fn works_count(v: &Value) -> u32 {
 /// LMS's comma lists of names and ids, paired. A name with a comma in it breaks the list
 /// apart; when the two lists then differ in length the names are kept whole, without ids.
 fn performers_from(names: &Value, ids: &Value) -> Vec<Performer> {
-    let Some(names) = text_of(names) else {
-        return Vec::new();
+    let raw = match names {
+        Value::String(s) => s.as_str(),
+        _ => return Vec::new(),
     };
-    let split: Vec<&str> = names
+    // Bounded before it is split: LMS's own list is a handful of names.
+    let cut = raw
+        .char_indices()
+        .nth(MAX_LIST_CHARS)
+        .map_or(raw.len(), |(i, _)| i);
+    let split: Vec<String> = raw[..cut]
         .split(',')
-        .map(str::trim)
+        .map(|n| clean_text(n).trim().to_owned())
         .filter(|n| !n.is_empty())
         .collect();
     let ids: Vec<Option<i64>> = match ids {
         Value::String(s) => s
             .split(',')
+            .take(MAX_LIST_CHARS)
             .map(|p| p.trim().parse::<i64>().ok().filter(|i| *i > 0))
             .collect(),
         Value::Number(_) => vec![positive_id(ids)],
         _ => Vec::new(),
     };
-    if !split.is_empty() && split.len() == ids.len() {
+    if split.is_empty() {
+        return Vec::new();
+    }
+    if cut == raw.len() && split.len() == ids.len() {
         let mut out: Vec<Performer> = Vec::new();
-        for (name, id) in split.into_iter().zip(ids).take(MAX_PERFORMERS) {
-            if !out.iter().any(|p| same_name(&p.name, name)) {
+        for (name, id) in split.into_iter().zip(ids) {
+            if out.len() == MAX_PERFORMERS {
+                break;
+            }
+            if !out.iter().any(|p| same_name(&p.name, &name)) {
                 out.push(Performer {
-                    name: name.to_owned(),
+                    name,
                     artist_id: id,
                 });
             }
@@ -164,12 +179,9 @@ fn performers_from(names: &Value, ids: &Value) -> Vec<Performer> {
         out
     } else {
         vec![Performer {
-            name: split.join(", "),
+            name: clean_text(&split.join(", ")),
             artist_id: None,
         }]
-        .into_iter()
-        .filter(|p| !p.name.is_empty())
-        .collect()
     }
 }
 
@@ -381,7 +393,9 @@ mod tests {
                     track_from(&t)
                 })
                 .collect();
-            let any = list.iter().any(|t| t.work.is_some() || t.grouping.is_some());
+            let any = list
+                .iter()
+                .any(|t| t.work.is_some() || t.grouping.is_some());
             let groups = work_groups(list.clone());
             assert_eq!(groups.is_empty(), !any);
             let mut at = 0;
@@ -452,13 +466,27 @@ mod tests {
             ]
         }));
         assert_eq!(page.items.len(), 1);
-        assert_eq!(page.total, 1, "an unusable count falls back to what was read");
+        assert_eq!(
+            page.total, 1,
+            "an unusable count falls back to what was read"
+        );
         let w = &page.items[0];
-        assert_eq!(w.title, "Kept[2J", "control characters never reach the screen");
+        assert_eq!(
+            w.title, "Kept[2J",
+            "control characters never reach the screen"
+        );
         assert_eq!(w.album_count, 2, "each album once, and only real ids");
-        assert_eq!(w.artwork, None, "an artwork id is digits or hex, nothing else");
+        assert_eq!(
+            w.artwork, None,
+            "an artwork id is digits or hex, nothing else"
+        );
         // Not an object, not a list: nothing.
-        for v in [json!(null), json!("x"), json!({"works_loop": "x"}), json!([])] {
+        for v in [
+            json!(null),
+            json!("x"),
+            json!({"works_loop": "x"}),
+            json!([]),
+        ] {
             assert!(works_from(&v).items.is_empty());
             assert_eq!(works_count(&v), 0);
         }
@@ -550,6 +578,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         assert_eq!(p(json!(many), json!(ids)).len(), MAX_PERFORMERS);
+        // A list too long to be LMS's is cut, and shown as one bounded line.
+        let huge = "Name,".repeat(100_000);
+        let got = p(json!(huge), json!("1,".repeat(100_000)));
+        assert_eq!(got.len(), 1);
+        assert!(got[0].name.chars().count() <= 1024 && got[0].artist_id.is_none());
+        // A number is no list of names.
+        assert!(p(json!(7), json!(7)).is_empty());
     }
 
     #[test]
