@@ -103,7 +103,7 @@ async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
     assert_eq!(recordings[1].performers[1].artist_id, Some(6));
     assert_eq!(recordings[2].performance.as_deref(), Some("1981"));
 
-    // A recording's tracks: the performance is matched here, not by the gateway.
+    // A recording's tracks: picked out of the album's by work and performance, on the device.
     let ids = |t: Vec<anywhere_mobile::Track>| t.into_iter().map(|t| t.id).collect::<Vec<_>>();
     assert_eq!(
         ids(lib
@@ -120,20 +120,9 @@ async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
     assert_eq!(later[0].composer.as_deref(), Some("B Composer"));
     assert_eq!(ids(later), [Some(33), Some(34)]);
     assert!(lib.recording_tracks(1, 1, None).await.unwrap().is_empty());
-    // The whole album falls into its two performances.
-    let groups = anywhere_mobile::work_groups(
-        lib.recording_tracks(1, 1, Some("1955".into()))
-            .await
-            .unwrap()
-            .into_iter()
-            .chain(
-                lib.recording_tracks(1, 1, Some("1981".into()))
-                    .await
-                    .unwrap(),
-            )
-            .collect(),
-    );
-    assert_eq!(groups.len(), 2);
+    // The whole album falls into its two performances, then the encore on its own.
+    let groups = anywhere_mobile::work_groups(lib.album_tracks(1).await.unwrap());
+    assert_eq!(groups.len(), 3);
     assert_eq!(
         (
             groups[1].start,
@@ -142,6 +131,7 @@ async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
         ),
         (2, 2, Some("1981"))
     );
+    assert_eq!((groups[2].work.as_deref(), groups[2].count), (None, 1));
     // An album with no works has no groups.
     assert!(anywhere_mobile::work_groups(lib.album_tracks(7).await.unwrap()).is_empty());
 
@@ -157,6 +147,10 @@ async fn works_recordings_and_their_tracks_parse_through_the_gateway() {
         ));
         assert!(matches!(
             lib.recording_tracks(1, bad, None).await,
+            Err(ApiError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            lib.recording_tracks(bad, 1, None).await,
             Err(ApiError::InvalidInput { .. })
         ));
     }

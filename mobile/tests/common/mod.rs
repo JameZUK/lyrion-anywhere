@@ -131,7 +131,8 @@ fn fake_recordings() -> Value {
     ]})
 }
 
-/// Work 1's tracks on album 1: two performances of two movements each.
+/// Album 1's tracks: two performances of work 1, two movements each, then an encore that
+/// belongs to no work.
 fn fake_work_tracks() -> Value {
     let t = |id: u64, title: &str, n: u64, performance: &str| {
         json!({"id": id, "title": title, "tracknum": n.to_string(), "album_id": "1", "album": "Two Performances",
@@ -139,9 +140,10 @@ fn fake_work_tracks() -> Value {
                "composer": "B Composer", "albumartist": "A Pianist",
                "url": format!("file:///srv/music/two/{n}.flac")})
     };
-    json!({"count": 4, "titles_loop": [
+    json!({"count": 5, "titles_loop": [
         t(31, "Aria", 1, "1955"), t(32, "Variation 1", 2, "1955"),
-        t(33, "Aria", 3, "1981"), t(34, "Variation 1", 4, "1981")
+        t(33, "Aria", 3, "1981"), t(34, "Variation 1", 4, "1981"),
+        {"id": 35, "title": "Encore", "tracknum": "5", "album_id": "1", "album": "Two Performances"}
     ]})
 }
 
@@ -455,7 +457,10 @@ impl FakeLms {
                         _ if cmd == "musicartistinfo" => fake_mai(&params[1]),
                         // Classical works: a work's recordings, and a recording's tracks.
                         _ if cmd == "albums" && has_key("work_id:") => fake_recordings(),
-                        _ if cmd == "titles" && has_key("work_id:") => fake_work_tracks(),
+                        // Album 1 holds two performances of work 1 (and LMS answers a
+                        // work's tracks only for one named performance, so the app asks
+                        // for the album's tracks and picks the recording out itself).
+                        _ if cmd == "titles" && has("album_id:1") => fake_work_tracks(),
                         // Saving the queue: the saved playlist's id, as LMS answers.
                         _ if cmd == "playlist" && arg1 == "save" => json!({"__playlist_id": 77}),
                         _ => fake_result(&cmd),

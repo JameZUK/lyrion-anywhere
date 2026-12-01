@@ -62,10 +62,9 @@ async fn works_reach_lms_and_their_answers_are_filtered() {
             "titles",
             0,
             500,
-            "tags:adtlcbh1",
+            "tags:adtlcAbh1",
             "sort:tracknum",
-            "album_id:3",
-            "work_id:2"
+            "album_id:3"
         ]),
     ] {
         assert_eq!(
@@ -85,10 +84,9 @@ async fn works_reach_lms_and_their_answers_are_filtered() {
                     "titles",
                     "0",
                     "500",
-                    "tags:adtlcbh1",
+                    "tags:adtlcAbh1",
                     "sort:tracknum",
-                    "album_id:3",
-                    "work_id:2"
+                    "album_id:3"
                 ]
             ]),
         ]
@@ -116,6 +114,7 @@ async fn refused_work_parameters_never_reach_lms() {
         ("", json!(["works", 0, 100, "work_id:-1"])),
         ("", json!(["works", 0, 100, "sort:sql=works.id"])),
         ("", json!(["albums", 0, 500, "work_id:-1"])),
+        ("", json!(["titles", 0, 500, "album_id:3", "work_id:2"])),
         (
             "",
             json!(["titles", 0, 500, "work_id:2", "performance:1955"]),
