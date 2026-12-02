@@ -9,7 +9,7 @@
 # every Android release note); that the universal APK's versionName and versionCode are the
 # ones in apps/android/app/build.gradle.kts; that the merged manifest differs from the
 # previous release's (dist/android/<previous>/, when given and present) only in the version
-# lines, and lists its providers and androidx.startup initialisers (docs/RELEASING.md: a new
+# lines (resources compared by name, not by their number), and lists its providers and androidx.startup initialisers (docs/RELEASING.md: a new
 # initialiser once crashed the app before onCreate); and that the release is not marked
 # Latest, which must stay the plugin's (the plugin update URL depends on it). Needs the gh
 # CLI and ANDROID_HOME (or ~/Android/Sdk) with build-tools; keytool (a JDK) for the bundle's
@@ -74,12 +74,28 @@ else
 	echo "versionName $name, versionCode $code (the tree is at $want_name: not compared)"
 fi
 echo "== manifest"
-"$aapt2" dump xmltree --file AndroidManifest.xml "$apk" >"$dir/manifest.txt"
+# manifest_of <apk> <out>: the merged manifest, with the app's own resources written by name
+# (manifest-names.awk): a release that adds a string renumbers the labels' strings after it,
+# which is no change to the manifest. An APK whose resource table can't be read fails here.
+manifest_of() {
+	local tmp
+	tmp=$(mktemp -d)
+	"$aapt2" dump resources "$1" >"$tmp/resources.txt"
+	"$aapt2" dump xmltree --file AndroidManifest.xml "$1" >"$tmp/manifest.txt"
+	if ! grep -q '^ *resource 0x7f' "$tmp/resources.txt" || ! [ -s "$tmp/manifest.txt" ]; then
+		rm -rf "$tmp"
+		fail "no resource table or no manifest read from $1"
+	fi
+	awk -f "$root/tools/release/manifest-names.awk" "$tmp/resources.txt" "$tmp/manifest.txt" >"$2"
+	rm -rf "$tmp"
+	[ "$(wc -l <"$2")" -gt 10 ] || fail "the manifest of $1 came out nearly empty"
+}
+manifest_of "$apk" "$dir/manifest.txt"
 grep -E 'E: provider|androidx\.startup|android:name\(0x01010003\)=".*Initializer"' "$dir/manifest.txt" | sed 's/^ *//' | sort -u | sed 's/^/  /'
 if [ -n "$prev" ]; then
 	old=$root/dist/android/$prev/LyrionAnywhere-android-$prev.apk
 	if [ -f "$old" ]; then
-		"$aapt2" dump xmltree --file AndroidManifest.xml "$old" >"$dir/manifest-$prev.txt"
+		manifest_of "$old" "$dir/manifest-$prev.txt"
 		changed=$(diff "$dir/manifest-$prev.txt" "$dir/manifest.txt" | grep -E '^[<>]' || true)
 		if [ -z "$changed" ]; then
 			echo "manifest identical to $prev"

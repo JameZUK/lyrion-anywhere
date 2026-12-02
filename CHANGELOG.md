@@ -2,6 +2,14 @@
 
 Dated entries, newest first.
 
+## 2026-12-02: the Android release check compares manifests by resource name
+
+Found while verifying Android 1.19.0: `tools/release/verify-android.sh` said the manifest differed from 1.18.1's "beyond the version lines". The three lines were the labels of the two widgets and the quick-settings tile, each still pointing at the same string; only the strings' numbers had moved, because the release added strings and resource numbers are handed out in order. The published APKs were not affected (checksums, build provenance, signing certificate and version had already passed).
+
+- **By name, not by number.** The check now writes each of the app's own resource references by name before comparing (`tools/release/manifest-names.awk`, from `aapt2 dump resources`), so a renumbered string is no difference and a label pointed at another string still is. A reference the resource table does not hold keeps its number and so stays visible; an APK whose table or manifest cannot be read fails the check.
+- **Tests:** `tools/release/test-manifest-names.sh` (CI's `docs` job): renumbering is no difference; a retargeted label, an unknown reference and a second reference on one line are all seen; framework ids and plain values are untouched; an empty resource table cannot make two different manifests look alike. Run for real on 1.19.0 against 1.18.1: "differs only in the version".
+- **Also noted:** the first build of the Android 1.19.0 release job failed fetching a Gradle plugin from a cold cache (the artefact was there; the job's rerun passed), and nothing was re-tagged.
+
 ## 2026-12-01: classical music: works, their recordings, albums grouped by work (#56); plugin 0.9.0, Android 1.19.0
 
 Design: SPEC D31. What LMS really answers was established first on a stock LMS 9.1.1 with a small generated classical library (works, two recordings of one work, one album holding two performances of a work, a grouping that is no work), and the finished gateway was run against it.
