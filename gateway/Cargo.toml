@@ -38,7 +38,7 @@ rusqlite = { version = "0.42", features = ["bundled"] }
 argon2 = "0.6"
 hmac = "0.13"
 sha1 = "0.11"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 [target.'cfg(unix)'.dependencies]
 # Signals, to stop cloudflared gracefully (and a stale one left by a killed gateway).
