@@ -302,7 +302,15 @@ struct Metrics {
     quick: AtomicBool,
 }
 
-async fn serve_metrics(port: u16, m: Arc<Metrics>) {
+/// Serve the metrics on `port`; `false` if something else has it just now. The gateway finds a
+/// free port, lets it go and names it to its child, so in a busy test run another test's
+/// connection can take it for a moment first.
+async fn serve_metrics(port: u16, m: Arc<Metrics>) -> bool {
+    let l = match TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return false,
+        Err(e) => panic!("the metrics port {port}: {e}"),
+    };
     let app = Router::new()
         .route(
             "/ready",
@@ -334,8 +342,8 @@ async fn serve_metrics(port: u16, m: Arc<Metrics>) {
                 }
             }),
         );
-    let l = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -510,8 +518,10 @@ impl T {
             if self.served_ports.lock().unwrap().contains(&port) {
                 continue;
             }
-            self.served_ports.lock().unwrap().push(port);
-            serve_metrics(port, self.metrics.clone()).await;
+            // Taken: tried again at the next poll, within the caller's time limit.
+            if serve_metrics(port, self.metrics.clone()).await {
+                self.served_ports.lock().unwrap().push(port);
+            }
         }
     }
 
@@ -1451,6 +1461,38 @@ async fn an_existing_dns_record_is_reported_unless_replace_is_ticked() {
 // ---------------------------------------------------------------------------
 // The temporary tunnel
 // ---------------------------------------------------------------------------
+
+/// The test set-up itself: something else holding the child's metrics port for a moment (a
+/// parallel test's connection did, on a CI runner) delays the tunnel and fails nothing.
+#[tokio::test]
+async fn a_metrics_port_taken_for_a_moment_only_delays_the_tunnel() {
+    let t = setup().await;
+    let (s, _) = t.post("/quick", None).await;
+    assert_eq!(s, S::ACCEPTED);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let port: u16 = loop {
+        if let Some((_, argv, _)) = runs(&t.rec).pop() {
+            break argv[3].rsplit(':').next().unwrap().parse().unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline, "no child started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let taken = loop {
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", port)).await {
+            break l;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "port {port} stays taken"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    t.serve_new_metrics().await;
+    assert!(t.served_ports.lock().unwrap().is_empty());
+    drop(taken);
+    t.wait_state("connected").await;
+    assert_eq!(*t.served_ports.lock().unwrap(), [port]);
+}
 
 #[tokio::test]
 async fn the_temporary_tunnel_shows_its_address_and_stops_after_an_hour() {
