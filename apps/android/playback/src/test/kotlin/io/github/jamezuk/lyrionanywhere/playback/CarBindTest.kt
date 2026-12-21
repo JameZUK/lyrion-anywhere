@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.Process
 import android.service.media.MediaBrowserService
+import android.support.v4.media.MediaBrowserCompat
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaLibraryService
@@ -69,11 +70,11 @@ class CarBindTest {
      *  app's own for the notification as soon as a session is handed out). */
     private val others get() = log.entries.value.filter { it.packageName != app.packageName }
     private val services = mutableListOf<ServiceController<PlaybackService>>()
-    private val browsers = mutableListOf<MediaBrowser>()
+    private val disconnect = mutableListOf<() -> Unit>()
 
     @After
     fun tearDown() {
-        browsers.forEach { runCatching { it.disconnect() } }
+        disconnect.forEach { runCatching { it() } }
         idle()
         services.forEach { runCatching { it.destroy() } }
         ShadowBinder.reset()
@@ -93,6 +94,20 @@ class CarBindTest {
         MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME, -1, uid, 0, 0, false, Bundle.EMPTY, false,
     )
 
+    /** Android is about to bind a browser of [packageName], calling from [uid], to [service]. */
+    private fun arriving(service: PlaybackService, packageName: String, uid: Int): ComponentName {
+        val component = ComponentName(app, PlaybackService::class.java)
+        shadowOf(app).setComponentNameAndServiceForBindService(component, checkNotNull(service.onBind(browse)))
+        // Android itself checks that the package belongs to the calling uid.
+        shadowOf(app.packageManager).setPackagesForUid(uid, packageName)
+        ShadowBinder.setCallingUid(uid)
+        return component
+    }
+
+    private fun calling(name: String) = object : ContextWrapper(app) {
+        override fun getPackageName() = name
+    }
+
     /** The last browser [connect] made. */
     private lateinit var browser: MediaBrowser
 
@@ -101,18 +116,10 @@ class CarBindTest {
      * Returns "connected" or "refused", or null if nothing was answered.
      */
     private fun connect(service: PlaybackService, packageName: String, uid: Int): String? {
-        val binder = service.onBind(browse) ?: return "no binder"
-        val component = ComponentName(app, PlaybackService::class.java)
-        shadowOf(app).setComponentNameAndServiceForBindService(component, binder)
-        // Android itself checks that the package belongs to the calling uid.
-        shadowOf(app.packageManager).setPackagesForUid(uid, packageName)
-        ShadowBinder.setCallingUid(uid)
-        val caller = object : ContextWrapper(app) {
-            override fun getPackageName() = packageName
-        }
+        val component = arriving(service, packageName, uid)
         var answer: String? = null
         browser = MediaBrowser(
-            caller,
+            calling(packageName),
             component,
             object : MediaBrowser.ConnectionCallback() {
                 override fun onConnected() {
@@ -125,7 +132,7 @@ class CarBindTest {
             },
             null,
         )
-        browsers += browser
+        disconnect += browser::disconnect
         browser.connect()
         idle()
         return answer
@@ -191,6 +198,58 @@ class CarBindTest {
         idle()
         assertEquals("Home, Library and Downloads", 3, tabs?.size)
         assertTrue(tabs!!.all { it.isBrowsable && !it.mediaId.isNullOrEmpty() })
+    }
+
+    /**
+     * A car whose browser is `MediaBrowserCompat` (as Android's own media centre for cars)
+     * connects and asks for the tabs. Returns each answer it gets, by how many there were.
+     */
+    private fun tabsOfACompatBrowser(): List<Int> {
+        val component = arriving(created(), "com.example.car.media", Process.SYSTEM_UID)
+        val answers = mutableListOf<Int>()
+        lateinit var compat: MediaBrowserCompat
+        compat = MediaBrowserCompat(
+            calling("com.example.car.media"),
+            component,
+            object : MediaBrowserCompat.ConnectionCallback() {
+                override fun onConnected() = compat.subscribe(
+                    compat.root,
+                    object : MediaBrowserCompat.SubscriptionCallback() {
+                        override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowserCompat.MediaItem>) {
+                            answers += children.size
+                        }
+                    },
+                )
+            },
+            null,
+        )
+        disconnect += compat::disconnect
+        compat.connect()
+        idle()
+        return answers
+    }
+
+    @Test
+    fun aCarThatConnectedWhileTheServerWasAwayGetsItsTabsWhenItIsBack() {
+        // #75: the phone goes from Wi-Fi to mobile data as the car connects.
+        val source = (app as CarHost).autoSource
+        source.isOnline = false
+        val tabs = tabsOfACompatBrowser()
+        assertEquals("Downloads only", listOf(1), tabs)
+        source.isOnline = true
+        idle()
+        assertEquals("then Home, Library and Downloads, with nothing done in the car", listOf(1, 3), tabs)
+    }
+
+    @Test
+    fun aShortLossOfTheServerLeavesTheCarsTabsAlone() {
+        val source = (app as CarHost).autoSource
+        val tabs = tabsOfACompatBrowser()
+        source.isOnline = false
+        idle()
+        source.isOnline = true
+        idle()
+        assertEquals(listOf(3), tabs)
     }
 
     @Test

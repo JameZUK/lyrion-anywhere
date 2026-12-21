@@ -6,7 +6,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.jamezuk.lyrionanywhere.core.BrowseNode
 import io.github.jamezuk.lyrionanywhere.core.Placement
 import io.github.jamezuk.lyrionanywhere.core.Selection
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /** The car's browse tree: what each node holds, search, and playing on this phone (D20). */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class AutoCatalogueTest {
@@ -51,6 +56,9 @@ class AutoCatalogueTest {
         source.albumsHere.clear()
         assertEquals(listOf("Home", "Library"), titles(tree.children(root.mediaId, 0, 20)))
         assertTrue("a cold start waits for the sign-in", source.settled > 0)
+        assertEquals("and the tabs, for a server away for a moment", 3, source.tabsAwaited)
+        tree.children(id(BrowseNode.Library), 0, 20)
+        assertEquals("nothing else does", 3, source.tabsAwaited)
     }
 
     @Test
@@ -247,5 +255,75 @@ class AutoCatalogueTest {
         val r = tree.root()
         assertNotNull(codec.parse(r.mediaId))
         assertEquals(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, r.mediaMetadata.mediaType)
+    }
+
+    /** What the car would be told to ask for again, as [body] goes on. */
+    private suspend fun TestScope.told(body: suspend (MutableList<BrowseNode>) -> Unit) {
+        val told = mutableListOf<BrowseNode>()
+        val watching = launch(UnconfinedTestDispatcher(testScheduler)) { tree.changes().collect { told += codec.parse(it)!! } }
+        body(told)
+        watching.cancel()
+    }
+
+    private suspend fun ask(node: BrowseNode) = tree.children(id(node), 0, 20)
+
+    @Test
+    fun foldersAnsweredWithoutTheServerAreAskedForAgainWhenItIsBack() = runTest {
+        // #75: the car asked while the phone was between Wi-Fi and mobile data.
+        source.isOnline = false
+        told { told ->
+            assertEquals(listOf("Downloads"), titles(ask(BrowseNode.Root)))
+            assertTrue(ask(BrowseNode.Albums)!!.isEmpty())
+            ask(BrowseNode.Downloads)
+            assertTrue("nothing has changed yet", told.isEmpty())
+            source.isOnline = true
+            assertEquals("not the downloads: they need no server", listOf(BrowseNode.Root, BrowseNode.Albums), told)
+            // Answered properly now: the server going and coming changes nothing for the car.
+            ask(BrowseNode.Root)
+            ask(BrowseNode.Albums)
+            told.clear()
+            source.isOnline = false
+            source.isOnline = true
+            assertTrue(told.isEmpty())
+        }
+    }
+
+    @Test
+    fun aFolderTheServerDidNotAnswerForIsAskedForAgainToo() = runTest {
+        told { told ->
+            source.library.fail = true
+            assertTrue(ask(BrowseNode.Artists)!!.isEmpty())
+            source.isOnline = false
+            source.library.fail = false
+            source.isOnline = true
+            assertEquals(listOf(BrowseNode.Artists), told)
+        }
+    }
+
+    @Test
+    fun theDownloadsAreAskedForAgainWhenTheyChange() = runTest {
+        told { told ->
+            source.download(dlAlbum("a7", "Record"), dlAlbum("a8", "Another"), dlAlbum("a9", "New"))
+            assertEquals(listOf(BrowseNode.Downloads), told)
+            told.clear()
+            source.download()
+            assertEquals("their tab goes with the last", listOf(BrowseNode.Downloads, BrowseNode.Root), told)
+            told.clear()
+            source.download(dlAlbum("a7", "Record"))
+            assertEquals(listOf(BrowseNode.Downloads, BrowseNode.Root), told)
+        }
+    }
+
+    @Test
+    fun onlySoManyUnansweredFoldersAreRemembered() = runTest {
+        source.isOnline = false
+        told { told ->
+            for (n in 1L..500L) ask(BrowseNode.Album(n))
+            // An id that is nobody's is not remembered at all.
+            assertNull(tree.children("al/../../etc", 0, 20))
+            source.isOnline = true
+            assertEquals(AutoCatalogue.MAX_UNANSWERED, told.size)
+            assertEquals("the latest", BrowseNode.Album(500), told.last())
+        }
     }
 }

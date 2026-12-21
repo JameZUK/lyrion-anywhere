@@ -23,6 +23,8 @@ import io.github.jamezuk.lyrionanywhere.data.PlayersRepository
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /** The browse tree's grammar and layout: the Rust browse model (`mobile/src/auto.rs`),
  *  behind a seam so the tree can be tested on the JVM. */
@@ -63,13 +65,25 @@ object RustNodeCodec : NodeCodec {
     override fun playable(node: BrowseNode) = nodePlayable(node)
 }
 
+/** What the tree's folders hang on: whether the server is there, and which albums are downloaded. */
+data class TreeState(val online: Boolean, val downloads: List<String>)
+
 /** What the car's tree reads and plays: the app's own repositories (a seam for tests). */
 interface AutoSource {
     /** Signed in, and the server reachable. */
     fun online(): Boolean
 
-    /** The car may start the app from cold: wait (briefly) for the saved sign-in to settle. */
-    suspend fun settle() {}
+    /** [online] and the downloaded albums, as they change. */
+    val state: Flow<TreeState>
+
+    /**
+     * The car may start the app from cold: wait (briefly) for the saved sign-in to settle.
+     *
+     * With [tabs], wait for a server that is away for a moment too (the phone changing from
+     * Wi-Fi to mobile data as the car connects): the car asks for the tabs once, and not
+     * every car's browser can be told to ask again ([AutoCatalogue.changes]).
+     */
+    suspend fun settle(tabs: Boolean = false) {}
 
     val library: LibraryRepository
     val players: PlayersRepository
@@ -119,6 +133,50 @@ class AutoCatalogue(
     /** Album covers as URIs of the app's own provider (none: no art). */
     private val art: AutoArtUris? = null,
 ) {
+    /**
+     * Folders answered without the server: it was away, or didn't answer. The car asks for a
+     * folder once and keeps the answer (the tabs for as long as it is connected), so these
+     * are reported by [changes] once the server is back.
+     */
+    private val unanswered = LinkedHashSet<String>()
+
+    private fun answeredWithoutServer(parentId: String) = synchronized(unanswered) {
+        unanswered += parentId
+        while (unanswered.size > MAX_UNANSWERED) unanswered.remove(unanswered.first())
+    }
+
+    private fun takeUnanswered(): List<String> =
+        synchronized(unanswered) { unanswered.toList().also { unanswered.clear() } }
+
+    /**
+     * The ids of folders the car should ask for again, as they change: those it was given
+     * without the server, when the server is back, and the downloads when an album comes or
+     * goes. Folders the car already has from the server stay as they are, also when the
+     * server goes away for a while (a tunnel): the driver keeps their place.
+     *
+     * Up to 1.19.0 the car was never told, so a car that connected as the phone changed from
+     * Wi-Fi to mobile data kept "Downloads: no items" as its only tab (#75).
+     *
+     * Media3 passes this on to its own browsers and to `MediaBrowserCompat`, not to the
+     * platform's plain `MediaBrowser`, whose subscriptions it never hears of. For that one
+     * there is the wait in [AutoSource.settle].
+     */
+    fun changes(): Flow<String> = flow {
+        var before: TreeState? = null
+        source.state.collect { now ->
+            val was = before
+            before = now
+            val again = LinkedHashSet<String>()
+            if (now.online) again += takeUnanswered()
+            if (was != null && was.downloads != now.downloads) {
+                codec.id(BrowseNode.Downloads)?.let(again::add)
+                // The tab is there only while there is something in it.
+                if (was.downloads.isEmpty() != now.downloads.isEmpty()) codec.id(BrowseNode.Root)?.let(again::add)
+            }
+            again.forEach { emit(it) }
+        }
+    }
+
     /** The tree's root (its children are the tabs). */
     fun root(): MediaItem = folder(BrowseNode.Root, labels.title(BrowseNode.Root))!!
 
@@ -126,9 +184,10 @@ class AutoCatalogue(
     suspend fun children(parentId: String, page: Int, pageSize: Int): List<MediaItem>? {
         val node = codec.parse(parentId) ?: return null
         if (!codec.browsable(node)) return null
-        source.settle()
+        source.settle(tabs = node == BrowseNode.Root)
         val window = codec.page(page, pageSize) ?: return emptyList()
         val online = source.online()
+        if (!online && (needsServer(node) || node == BrowseNode.Root)) answeredWithoutServer(parentId)
         if (needsServer(node) && !online) return emptyList()
         val start = window.start.toInt()
         val count = window.count.toInt()
@@ -186,7 +245,7 @@ class AutoCatalogue(
                     )
                 }
             else -> null
-        } ?: emptyList()
+        } ?: emptyList<MediaItem>().also { answeredWithoutServer(parentId) }
     }
 
     /** One item by id (`null`: unknown). */
@@ -358,6 +417,9 @@ class AutoCatalogue(
         const val MAX_QUERY = 200
         const val SEARCH_COUNT = 20
         const val MAX_RESULTS = 50
+
+        /** Folders remembered as answered without the server. */
+        const val MAX_UNANSWERED = 64
         private const val MAX_TEXT = 200
 
         /** Text for the car: printable, bounded. */

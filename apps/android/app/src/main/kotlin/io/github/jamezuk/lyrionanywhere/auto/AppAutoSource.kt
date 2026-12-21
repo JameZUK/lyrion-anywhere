@@ -12,9 +12,14 @@ import io.github.jamezuk.lyrionanywhere.data.PlayersRepository
 import io.github.jamezuk.lyrionanywhere.data.offline.OfflinePlayerRepository
 import io.github.jamezuk.lyrionanywhere.data.offline.OfflineState
 import io.github.jamezuk.lyrionanywhere.playback.auto.AutoSource
+import io.github.jamezuk.lyrionanywhere.playback.auto.TreeState
 import io.github.jamezuk.lyrionanywhere.ui.offline.OfflineAlbumViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -44,9 +49,26 @@ class AppAutoSource(
 
     override fun online(): Boolean = auth.value is AuthState.SignedInState && !offlineMode.value
 
-    override suspend fun settle() {
+    override val state: Flow<TreeState> =
+        combine(auth, offlineMode, offline.map { s -> s.albums.map { it.albumRef } }) { _, _, albums ->
+            TreeState(online(), albums)
+        }.distinctUntilChanged()
+
+    override suspend fun settle(tabs: Boolean) {
         withTimeoutOrNull(settleMs) {
             auth.first { it !is AuthState.Starting && it !is AuthState.Restoring }
+            if (tabs) awaitServer()
+        }
+    }
+
+    /** Signed in but the server away: it may be back in a moment. Not signed in: no point. */
+    private suspend fun awaitServer() {
+        // With downloads there is something to show meanwhile, so not for as long.
+        withTimeoutOrNull(if (offline.value.albums.isEmpty()) settleMs else minOf(TABS_MS, settleMs)) {
+            combine(auth, offlineMode) { a, _ ->
+                val away = a is AuthState.Unreachable || a is AuthState.Restoring || (a is AuthState.SignedInState && !online())
+                !away
+            }.first { it }
         }
     }
 
@@ -91,8 +113,11 @@ class AppAutoSource(
     }
 
     companion object {
-        /** How long a cold start waits for the saved sign-in. */
+        /** How long a cold start waits for the saved sign-in (and the tabs, for the server). */
         const val SETTLE_MS = 8_000L
+
+        /** How long the tabs wait for the server when there are downloads to show instead. */
+        const val TABS_MS = 3_000L
 
         /** How long a play request waits for this phone's player to connect. */
         const val PHONE_MS = 15_000L

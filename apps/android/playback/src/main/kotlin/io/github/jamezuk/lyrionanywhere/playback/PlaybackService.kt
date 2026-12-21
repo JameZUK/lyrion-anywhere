@@ -177,7 +177,8 @@ class PlaybackService : MediaLibraryService() {
         playFocus = PlayFocusGate(
             scope = scope,
             // Media3 takes the foreground once the session reports playing; nudge it now.
-            bringToForeground = { if (isPlaybackOngoing) triggerNotificationUpdate() },
+            // (Not only when `isPlaybackOngoing`: that means "already in the foreground".)
+            bringToForeground = ::triggerNotificationUpdate,
             request = focus::request,
             onScreen = { host.appForeground?.value == true },
             serviceForeground = { foregroundServiceType != ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE },
@@ -217,13 +218,22 @@ class PlaybackService : MediaLibraryService() {
                 override fun onForegroundServiceStartNotAllowedException() = bg.foregroundRefused()
             })
         }
+        // Media3 looks after a session (its notification, and the foreground while it plays)
+        // only once the service has it. It adds one by itself when a controller binds, and
+        // the app binds none: up to 1.19.0 nothing was shown on the lock screen, and Android
+        // froze playback with the screen off, unless something else had bound (#81, #82).
+        session?.let(::addSession)
+        catalogue?.let { c ->
+            // The car asks for a folder once and keeps it: have it ask again for those that changed.
+            scope.launch { c.changes().collect { id -> session?.notifyChildrenChanged(id, Int.MAX_VALUE, null) } }
+        }
         host.appForeground?.let { fg ->
             scope.launch {
                 // The app opened (Android lets a service go to the foreground then): if
                 // playback carried on without the foreground because Android refused it in
                 // the background, take it back now. Media3 otherwise tries again only when
                 // the player's state next changes.
-                fg.collect { open -> if (open && isPlaybackOngoing) triggerNotificationUpdate() }
+                fg.collect { open -> if (open && playing) triggerNotificationUpdate() }
             }
         }
         // Bit-perfect USB output: the engines ask this before opening their output.

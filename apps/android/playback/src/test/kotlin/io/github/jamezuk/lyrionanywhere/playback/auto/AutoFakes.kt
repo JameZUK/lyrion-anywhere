@@ -29,6 +29,7 @@ import io.github.jamezuk.lyrionanywhere.data.LibraryRepository
 import io.github.jamezuk.lyrionanywhere.data.PlayersRepository
 import io.github.jamezuk.lyrionanywhere.playback.FakePlayers
 import io.github.jamezuk.lyrionanywhere.playback.dlTrack
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * A stand-in for the Rust grammar (tested in Rust: `mobile/src/auto.rs`): ids are handed
@@ -150,19 +151,35 @@ class FakeAutoSource(
     override val library: FakeLibrary = FakeLibrary(),
     override val players: FakePlayers = FakePlayers(),
 ) : AutoSource {
-    var isOnline = true
+    override val state = MutableStateFlow(TreeState(online = true, downloads = listOf("a7", "a8")))
+
+    var isOnline
+        get() = state.value.online
+        set(on) {
+            state.value = state.value.copy(online = on)
+        }
     var queued = false
     var phoneId: String? = "02:4c:41:00:00:01"
     val albumsHere = mutableListOf(dlAlbum("a7", "Record"), dlAlbum("a8", "Another"))
+
+    /** The downloads become [albums]. */
+    fun download(vararg albums: OfflineAlbum) {
+        albumsHere.clear()
+        albumsHere += albums
+        state.value = state.value.copy(downloads = albums.map { it.albumRef })
+    }
+
     val tracksHere = mapOf("a7" to listOf(dlTrack(1), dlTrack(2)), "a8" to listOf(dlTrack(3, 8)))
     val played = mutableListOf<Pair<List<OfflineTrack>, Int>>()
     var resumed = 0
     var settled = 0
+    var tabsAwaited = 0
 
     override fun online() = isOnline
 
-    override suspend fun settle() {
+    override suspend fun settle(tabs: Boolean) {
         settled++
+        if (tabs) tabsAwaited++
     }
 
     override fun downloadedAlbums() = albumsHere

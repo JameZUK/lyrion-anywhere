@@ -30,4 +30,6 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.junit)
+    // MediaBrowserCompat: how a car's media centre browses.
+    testImplementation(libs.androidx.media)
 }

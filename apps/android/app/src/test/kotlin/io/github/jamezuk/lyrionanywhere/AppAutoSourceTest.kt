@@ -9,6 +9,7 @@ import io.github.jamezuk.lyrionanywhere.core.OutputRoute
 import io.github.jamezuk.lyrionanywhere.core.PlayerConnection
 import io.github.jamezuk.lyrionanywhere.core.LocalPlayback
 import io.github.jamezuk.lyrionanywhere.core.LocalPlayerStatus
+import io.github.jamezuk.lyrionanywhere.core.OfflineAlbum
 import io.github.jamezuk.lyrionanywhere.core.OfflineTrack
 import io.github.jamezuk.lyrionanywhere.core.SignedIn
 import io.github.jamezuk.lyrionanywhere.core.User
@@ -23,11 +24,14 @@ import io.github.jamezuk.lyrionanywhere.data.ServerInfo
 import io.github.jamezuk.lyrionanywhere.data.offline.OfflinePlayerRepository
 import io.github.jamezuk.lyrionanywhere.data.offline.OfflinePlayerState
 import io.github.jamezuk.lyrionanywhere.data.offline.OfflineState
+import io.github.jamezuk.lyrionanywhere.playback.auto.TreeState
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -164,6 +168,55 @@ class AppAutoSourceTest {
         offlineMode.value = false
         auth.value = AuthState.Unreachable(SERVER)
         assertFalse(s.online())
+    }
+
+    @Test
+    fun theCarHearsWhenTheServerAndTheDownloadsChange() = runTest {
+        val seen = mutableListOf<TreeState>()
+        val watching = launch(UnconfinedTestDispatcher(testScheduler)) { source().state.collect { seen += it } }
+        auth.value = SIGNED_IN
+        offlineMode.value = true
+        offlineMode.value = false
+        // Progress within the same albums is nothing to the car.
+        downloads.value = OfflineState(tracks = listOf(dl(1, 7, 2)))
+        assertEquals(listOf(false, true, false, true), seen.map { it.online })
+        downloads.value = OfflineState(albums = listOf(album))
+        assertEquals(TreeState(online = true, downloads = listOf("a7")), seen.last())
+        downloads.value = OfflineState(albums = listOf(album.copy(trackCount = 2u)))
+        assertEquals(5, seen.size)
+        watching.cancel()
+    }
+
+    private val album = OfflineAlbum("a7", 7, "Record", "Band", 1u, 1000uL, false, 0uL, DownloadOrigin.MANUAL)
+
+    @Test
+    fun theTabsWaitForAServerThatIsAwayForAMoment() = runTest {
+        // #75: the phone changes from Wi-Fi to mobile data as the car asks for the tabs.
+        val s = source()
+        auth.value = SIGNED_IN
+        offlineMode.value = true
+        val tabs = async { s.settle(tabs = true) }
+        val folder = async { s.settle() }
+        runCurrent()
+        assertTrue("anything else is answered at once", folder.isCompleted)
+        assertFalse(tabs.isCompleted)
+        offlineMode.value = false
+        runCurrent()
+        assertTrue("the server is back", tabs.isCompleted)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun theTabsWaitOnlyBrieflyAndNotWhenSignedOut() = runTest {
+        auth.value = AuthState.Unreachable(SERVER)
+        source().settle(tabs = true)
+        assertEquals("no server at all: the same limit as a cold start", 1_000L, testScheduler.currentTime)
+        downloads.value = OfflineState(albums = listOf(album))
+        AppAutoSource(auth, offlineMode, unused<LibraryRepository>(), players, local, downloads, offline).settle(tabs = true)
+        assertEquals("less with downloads to show", 1_000L + AppAutoSource.TABS_MS, testScheduler.currentTime)
+        auth.value = AuthState.SignedOut(SERVER)
+        source().settle(tabs = true)
+        assertEquals("signed out: nothing to wait for", 1_000L + AppAutoSource.TABS_MS, testScheduler.currentTime)
     }
 
     @Test
