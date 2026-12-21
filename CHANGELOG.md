@@ -2,6 +2,13 @@
 
 Dated entries, newest first.
 
+## 2026-12-21: dependencies
+
+- **Dependabot's open pull requests, checked and merged together:** the Rust group (serde 1.0.230, tokio 1.54.2, hyper 1.13.1, rustls 0.23.49, ureq 3.6.0, rubato 5.1.1 and others), rusqlite 0.43, qrcode 0.15, UniFFI 0.33, the web group (SvelteKit 3.5.3, Svelte 5.61.1, Vite 8.4.4), jsdom 31, Playwright 1.66, Rust 1.100 images and three GitHub actions. `cargo deny` failed on every one of them for reasons of its own: the `serde_json` advisory below and two yanked crates (`serde` 1.0.229, `pin-project-lite` 0.2.17), both updated.
+- **ring stays.** rustls 0.23.48 marks its ring provider deprecated because it has no post-quantum key exchange; the alternative (aws-lc) is kept out for its licence and build. Each crate now names the provider in one place, with the reason. Connections are as they were.
+- **UniFFI 0.33** changed the generated async code that `anywhere-uniffi-bindgen` patches (every Rust future is polled off the main thread, or the app can freeze). The build refused the new code, as it is meant to, until the patch followed it.
+- **Android:** Kotlin 2.5.0, core-ktx 1.20.0 and Gradle 9.9.4, with checksums taken from a clean cache (only new lines; no recorded checksum changed). Held back: the Compose BOM and Coil 3.7, which both need compile SDK 37.1 (the project builds against 37.0). TypeScript 7 still waits for SvelteKit.
+
 ## 2026-12-21: Android playback without controls or a foreground (#81, #82); the car's missing menu (#75); a request that could stop the gateway
 
 - **Android: no controls on the lock screen or in the shade, and playback stopping with the screen off** ([#81](https://github.com/JameZUK/lyrion-anywhere/issues/81), [#82](https://github.com/JameZUK/lyrion-anywhere/issues/82)). Media3 shows the media notification, and keeps the playback service in the foreground, only for a session the service has been given (`addSession`). It takes one by itself when a controller binds to the service; the app starts the service and binds nothing. So everything worked if something else on the phone happened to bind (a car, a watch, some launchers), and otherwise there was no notification and no foreground at all, and Android froze the app soon after the screen went off. It had been so since the player was written. The service now adds the session as it makes it. Two nudges meant to take the foreground back could never work either: they asked `isPlaybackOngoing`, which means "already in the foreground". They now go by whether this phone is playing.
