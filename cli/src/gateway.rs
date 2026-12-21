@@ -147,10 +147,17 @@ fn root_certs(ca_file: Option<&str>) -> Result<Vec<CertificateDer<'static>>, Str
     Ok(certs)
 }
 
+/// ring, as the gateway and the phone app use (see `tls_provider` in the gateway for why,
+/// though rustls marks it deprecated).
+#[expect(deprecated, reason = "aws-lc is kept out")]
+fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn install_crypto_provider() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = tls_provider().install_default();
     });
 }
 
@@ -264,7 +271,9 @@ pub fn connect(
     for c in &roots {
         let _ = store.add(c.clone());
     }
-    let tls = rustls::ClientConfig::builder()
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(tls_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS: {e}"))?
         .with_root_certificates(store)
         .with_no_client_auth();
     let ws_url = format!(

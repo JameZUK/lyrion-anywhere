@@ -29,6 +29,12 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 
+/// ring, as in the gateway (its `tls_provider` says why, though rustls marks it deprecated).
+#[expect(deprecated, reason = "aws-lc is kept out")]
+pub(crate) fn provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Where Android keeps its system CA certificates: the updatable Conscrypt module (Android
 /// 14+) first, then the system image.
 #[cfg(target_os = "android")]
@@ -347,7 +353,7 @@ mod tests {
 
     #[test]
     fn unusable_roots_give_no_fallback() {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(super::provider());
         assert!(webpki_verifier(vec![], provider.clone()).is_none());
         assert!(webpki_verifier(vec![CertificateDer::from(vec![1, 2, 3])], provider).is_none());
     }
@@ -355,7 +361,7 @@ mod tests {
     #[test]
     fn a_real_root_store_verifies_a_real_chain_shape() {
         // The bundled Mozilla roots stand in for a device store: the builder accepts them.
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(super::provider());
         let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS.to_vec();
         assert!(webpki_verifier(roots, provider).is_some());
     }

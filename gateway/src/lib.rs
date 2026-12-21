@@ -1180,10 +1180,19 @@ fn origin_allowed(cfg: &Config, headers: &HeaderMap) -> bool {
             || (plain_http_request && origin == format!("http://{host}")))
 }
 
+/// ring as rustls's cryptography. rustls marks it deprecated (0.23.48) because it has no
+/// post-quantum key exchange; the alternative, aws-lc, is kept out for its licence and build
+/// (docs/phase0-report.md). Nothing here is weaker than before: to be looked at again when
+/// a provider with post-quantum key exchange fits.
+#[expect(deprecated, reason = "aws-lc is kept out; see above")]
+fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Make ring rustls's process-wide provider (for any client built without our configuration,
 /// such as a test's `reqwest::Client::new()`). Harmless if one is already installed.
 pub fn install_tls_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tls_provider().install_default();
 }
 
 /// A `reqwest` client builder with rustls on the ring provider and the bundled web roots
@@ -1194,13 +1203,11 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     let tls = TLS.get_or_init(|| {
         let mut roots = rustls::RootCertStore::empty();
         roots.add_parsable_certificates(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned());
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
+        rustls::ClientConfig::builder_with_provider(Arc::new(tls_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth()
     });
     reqwest::Client::builder().tls_backend_preconfigured(tls.clone())
 }

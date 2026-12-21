@@ -36,6 +36,14 @@ use tokio::net::TcpListener;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls/");
 
+#[expect(
+    deprecated,
+    reason = "as the app uses it; see the gateway's `tls_provider`"
+)]
+fn provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn server_config(name: &str) -> Arc<ServerConfig> {
     let certs: Vec<CertificateDer<'static>> =
         CertificateDer::pem_file_iter(format!("{FIXTURES}{name}.pem"))
@@ -43,13 +51,12 @@ fn server_config(name: &str) -> Arc<ServerConfig> {
             .map(Result::unwrap)
             .collect();
     let key = PrivateKeyDer::from_pem_file(format!("{FIXTURES}{name}.key")).unwrap();
-    let mut cfg =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .unwrap();
+    let mut cfg = ServerConfig::builder_with_provider(Arc::new(provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .unwrap();
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
     Arc::new(cfg)
 }

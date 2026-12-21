@@ -163,7 +163,7 @@ fn base_tls() -> Result<ClientConfig, ApiError> {
 }
 
 fn build_tls() -> Result<ClientConfig, ApiError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tls::provider());
     let unavailable = |e: rustls::Error| {
         ApiError::network(format!(
             "TLS is not available on this device: {}",
