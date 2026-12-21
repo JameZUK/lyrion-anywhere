@@ -95,9 +95,12 @@ class FakeLibrary : LibraryRepository {
     var albums = (1L..30L).map { libAlbum(it) }
     var fail = false
 
+    /** Runs while an answer is on its way: after it is decided, before it is given. */
+    var meanwhile: () -> Unit = {}
+
     private fun <T> answer(call: String, value: T): ApiResult<T> {
         calls += call
-        return if (fail) ApiResult.Err(AppError.Offline()) else ApiResult.Ok(value)
+        return (if (fail) ApiResult.Err(AppError.Offline()) else ApiResult.Ok(value)).also { meanwhile() }
     }
 
     override suspend fun albums(start: Int, count: Int, sort: AlbumSort, search: String?, filter: LibraryFilter) =
@@ -175,7 +178,10 @@ class FakeAutoSource(
     var settled = 0
     var tabsAwaited = 0
 
-    override fun online() = isOnline
+    /** Runs just after the tree has looked whether the server is there. */
+    var justAfterLooking: () -> Unit = {}
+
+    override fun online() = isOnline.also { justAfterLooking() }
 
     override suspend fun settle(tabs: Boolean) {
         settled++

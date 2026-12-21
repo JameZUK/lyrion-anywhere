@@ -145,6 +145,10 @@ class AutoCatalogue(
         while (unanswered.size > MAX_UNANSWERED) unanswered.remove(unanswered.first())
     }
 
+    private fun answered(parentId: String) {
+        synchronized(unanswered) { unanswered -= parentId }
+    }
+
     private fun takeUnanswered(): List<String> =
         synchronized(unanswered) { unanswered.toList().also { unanswered.clear() } }
 
@@ -186,13 +190,16 @@ class AutoCatalogue(
         if (!codec.browsable(node)) return null
         source.settle(tabs = node == BrowseNode.Root)
         val window = codec.page(page, pageSize) ?: return emptyList()
+        // Noted before looking, and struck off only when the server answered: were it noted
+        // afterwards, a server coming back in between would go unnoticed.
+        val hangsOnServer = needsServer(node) || node == BrowseNode.Root
+        if (hangsOnServer) answeredWithoutServer(parentId)
         val online = source.online()
-        if (!online && (needsServer(node) || node == BrowseNode.Root)) answeredWithoutServer(parentId)
         if (needsServer(node) && !online) return emptyList()
         val start = window.start.toInt()
         val count = window.count.toInt()
         val lib = source.library
-        return when (node) {
+        val items = when (node) {
             BrowseNode.Root -> codec.root(online, source.downloadedAlbums().isNotEmpty())
                 .slice(start, count).mapNotNull(::fixed)
             BrowseNode.Home -> codec.home(source.hasQueue()).slice(start, count).mapNotNull(::fixed)
@@ -245,7 +252,11 @@ class AutoCatalogue(
                     )
                 }
             else -> null
-        } ?: emptyList<MediaItem>().also { answeredWithoutServer(parentId) }
+        }
+        if (hangsOnServer) {
+            if (items != null && online) answered(parentId) else answeredWithoutServer(parentId)
+        }
+        return items ?: emptyList()
     }
 
     /** One item by id (`null`: unknown). */

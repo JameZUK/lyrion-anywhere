@@ -301,6 +301,31 @@ class AutoCatalogueTest {
     }
 
     @Test
+    fun aServerComingBackWhileTheCarIsBeingAnsweredIsNotMissed() = runTest {
+        told { told ->
+            // Back just after the tree looked, so the car still gets the offline tabs.
+            source.isOnline = false
+            source.justAfterLooking = {
+                source.justAfterLooking = {}
+                source.isOnline = true
+            }
+            assertEquals(listOf("Downloads"), titles(ask(BrowseNode.Root)))
+            assertEquals(listOf(BrowseNode.Root), told)
+            ask(BrowseNode.Root) // The car does as it is told.
+            told.clear()
+            // Gone and back while a request was failing.
+            source.library.fail = true
+            source.library.meanwhile = {
+                source.library.meanwhile = {}
+                source.isOnline = false
+                source.isOnline = true
+            }
+            assertTrue(ask(BrowseNode.Artists)!!.isEmpty())
+            assertEquals(listOf(BrowseNode.Artists), told)
+        }
+    }
+
+    @Test
     fun theDownloadsAreAskedForAgainWhenTheyChange() = runTest {
         told { told ->
             source.download(dlAlbum("a7", "Record"), dlAlbum("a8", "Another"), dlAlbum("a9", "New"))
