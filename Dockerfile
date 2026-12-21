@@ -9,7 +9,7 @@
 # Base images are pinned by digest (tag kept for reading); Dependabot proposes updates.
 
 # --- gateway: a static musl binary -------------------------------------------------------
-FROM rust:1.99-alpine3.22@sha256:9a744dc47d1ac2a7d17fc3cedfc8b4928b1696dfcba3274ab25bfb40988a9ff0 AS gateway
+FROM rust:1.100-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5 AS gateway
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY . .
@@ -18,7 +18,7 @@ RUN cargo build --locked --release -p anywhere-gateway \
  && install -d -m 0700 /out/data
 
 # --- web app: the core compiled to WebAssembly, then the SvelteKit app ---------------------
-FROM rust:1.99-alpine3.22@sha256:9a744dc47d1ac2a7d17fc3cedfc8b4928b1696dfcba3274ab25bfb40988a9ff0 AS wasm
+FROM rust:1.100-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5 AS wasm
 RUN apk add --no-cache musl-dev \
  && rustup target add wasm32-unknown-unknown \
  && cargo install --locked wasm-bindgen-cli --version 0.2.129
