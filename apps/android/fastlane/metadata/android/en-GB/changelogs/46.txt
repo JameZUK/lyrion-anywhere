@@ -1,0 +1,1 @@
+Playback controls always appear on the lock screen and in the shade, and music keeps playing with the screen off. Android Auto gets its menu back when the car connected while the phone had no connection to the server.
