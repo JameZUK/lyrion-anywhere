@@ -2,7 +2,7 @@
 
 Dated entries, newest first.
 
-## 2026-12-22: Android: a headset's button pauses but does not resume (#81)
+## 2026-12-22: Android 1.19.2: a headset's button pauses but does not resume (#81)
 
 Reported with 1.19.1: the button on a pair of Bluetooth earbuds pauses the music but does not start it again, in the app, in the background or on the lock screen, even straight after the pause. Skipping works, and so does taking an earbud out and putting it back, which sends a plain "play". So the button sends "pause" again: the headset believes the music is still playing. Two things told it so.
 

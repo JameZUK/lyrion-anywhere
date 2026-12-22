@@ -1,0 +1,1 @@
+A Bluetooth headset's button should start the music again after pausing it. The phone's audio output is now closed while nothing plays. Playback carries on by itself if no audio device was available for a moment.
