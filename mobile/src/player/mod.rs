@@ -1132,6 +1132,23 @@ impl LocalPlayer {
         }
     }
 
+    /// Tests: the running player's pulled output rests while nothing plays, as a device's
+    /// does ([`LocalPlayer::read_pcm`] then says 0 Hz). Not part of the app's API.
+    #[doc(hidden)]
+    pub fn debug_rest_output(&self) {
+        if let Some(r) = self.run.lock().unwrap().as_ref() {
+            r.pull.lock().unwrap().rests = true;
+        }
+    }
+
+    /// Tests: the pulled output is open (false while it rests). Not part of the app's API.
+    #[doc(hidden)]
+    pub fn debug_output_open(&self) -> bool {
+        let run = self.run.lock().unwrap();
+        run.as_ref()
+            .is_some_and(|r| r.pull.lock().unwrap().consumer.is_some())
+    }
+
     fn fade_factor(&self) -> f32 {
         f32::from_bits(self.fade.load(Ordering::Acquire))
     }

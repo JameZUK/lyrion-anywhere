@@ -149,12 +149,13 @@ Kotlin: RustLocalPlayerRepository ─► PlaybackService (Media3 session) ─►
                                   └► PlayerViewModel ─► "Play on this phone" switch, signal-path panel
 ```
 
-- **The engine is Rust** (`mobile/src/player`): the Slimproto tunnel with resume, stream downloads with byte-offset resume, the core's decoders, optional DSP, and a lock-free ring buffer. **AAudio is driven from Rust** (the `ndk` crate): its real-time callback reads the ring directly, so no JNI runs per buffer, and the callback neither allocates nor locks.
+- **The engine is Rust** (`mobile/src/player`): the Slimproto tunnel with resume, stream downloads with byte-offset resume, the core's decoders, optional DSP, and a lock-free ring buffer. **AAudio is driven from Rust** (the `ndk` crate): its real-time callback reads the ring directly, so no JNI runs per buffer, and the callback neither allocates nor locks. The stream is closed half a second after the sound stops and opened again for the next audio: an open one plays silence, which keeps the phone and the Bluetooth link busy, and some headsets then take a pause for playing (#81).
 - **Bit-perfect by default.** DSP is off, and LMS volume at 100 % leaves samples untouched. The output opens at the source's rate and reopens when it changes. The signal-path panel shows exactly what happens. It claims "bit-perfect" end to end only for a direct route to a USB DAC (below), and otherwise lists why not.
 - **Media3:** `PlaybackService` (exported since A6 for Android Auto, with every caller checked: see Android Auto below) wraps LMS's state for this player in a `SimpleBasePlayer`. Its buttons become LMS commands. It also handles:
   - audio focus (pause, duck, resume after a call);
   - "becoming noisy" (instant silence, then pause through LMS);
-  - wake and Wi-Fi locks while playing.
+  - wake and Wi-Fi locks while playing;
+  - the moment between a press and the state that follows from it: the session shows what was pressed, so a headset is never told "playing" again after a pause.
 
   Media3 runs it as a foreground service (type `mediaPlayback`) while playing.
 - **Starting:** the phone's player is on by default (D20). The service starts while the app is in front; if LMS starts playback on an idle phone whose app is in the background, the session appears when the app is next opened.

@@ -134,6 +134,11 @@ impl OutputMeter {
         };
     }
 
+    /// An output is open.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// The device frame heard at `now_ns`, at `rate`, with `written` frames handed to the
     /// device: from what the output says (`pres`) and its buffer (`buffer` frames, if it can
     /// tell). Updates the clock, the latency and the error count. Never goes backwards while

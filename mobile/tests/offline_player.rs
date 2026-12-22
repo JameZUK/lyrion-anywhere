@@ -270,6 +270,34 @@ async fn the_signal_path_matches_streaming() {
     .await;
 }
 
+/// Regression (#81), for downloads: a pause closes the output soon after, a seek while it is
+/// closed is heard from its first frame on resuming, and the end of the queue closes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_queue_closes_its_output_and_resumes() {
+    let (lib, tracks, _) = library(vec![song(4.0, 14)], 4.0);
+    let rig = Rig::start(&lib, DspSettings::default());
+    rig.player.debug_rest_output();
+    rig.player
+        .play_tracks(vec![tracks[0].key.clone()], 0, false, true)
+        .unwrap();
+    rig.wait_samples(2_000).await;
+    rig.player.pause();
+    wait_for("the output closed", || !rig.player.debug_output_open()).await;
+    assert_eq!(rig.status().playback, LocalPlayback::Paused);
+    for ms in [500, 1_000, 3_000] {
+        rig.player.seek_to(ms);
+        wait_for("the seek", || rig.status().elapsed_ms == ms).await;
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!rig.player.debug_output_open(), "seeking makes no sound");
+    rig.clear();
+    rig.player.play();
+    rig.wait_samples(20_000).await;
+    let at = 3 * 44_100 * 2;
+    assert_eq!(rig.audio()[..20_000], tracks[0].pcm[at..at + 20_000]);
+    wait_for("closed at the end", || !rig.player.debug_output_open()).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seek_skip_jump_pause_shuffle_and_repeat() {
     let (lib, tracks, _) = library(vec![song(4.0, 4), song(4.0, 5), song(4.0, 6)], 4.0);

@@ -21,7 +21,7 @@ use anywhere_core::player::{OutputCorrection, Player, TrackAudio};
 
 use super::OutputRoute;
 use super::SignalPathInfo;
-use super::clock;
+use super::clock::{self, Presentation};
 use super::negotiate::{
     self, MixerOffer, NotBitPerfect, OutputNegotiator, OutputOffers, PcmEncoding, Plan, RouteState,
     SourceSpec,
@@ -44,6 +44,24 @@ const BLOCK_FRAMES: usize = 4096;
 const OUTPUT_RETRY: Duration = Duration::from_secs(2);
 /// Rates tried when the output can't take the source's (the engine then resamples).
 const FALLBACK_RATES: [u32; 2] = [48_000, 44_100];
+
+/// The output plays silence this long before it rests (see [`AudioPath::rest`]): long enough
+/// for what the device still holds to be heard, over Bluetooth too, and for the gap between
+/// two tracks to pass without closing it.
+const REST_AFTER_NS: i64 = 500_000_000;
+/// A timed start on an output just opened again waits this long for the device to say when
+/// its frames are heard; then what is handed over is taken as heard at once.
+const CLOCK_WAIT_NS: i64 = 600_000_000;
+
+/// A timed start asked for while the output rested (see [`AudioPath::settle_start`]).
+struct LateStart {
+    /// When the first frame should be heard (monotonic ns).
+    target_ns: i64,
+    /// When it was asked for.
+    since_ns: i64,
+    /// The ring has the device frame to start at.
+    armed: bool,
+}
 
 /// Where decoded PCM comes from. Both sources hand over interleaved stereo `f32` in
 /// segments, one per track, numbered by a sequence (`seq`), never crossing a track boundary
@@ -144,6 +162,13 @@ pub(crate) struct AudioPath {
     /// How what is heard is known at the output (the device's timestamp or an estimate),
     /// with its latency and errors, for the status.
     meter: clock::OutputMeter,
+    /// Since when the output has played nothing but silence (monotonic ns).
+    quiet_since: Option<i64>,
+    /// The output is closed because nothing plays; it opens again for the next audio.
+    resting: bool,
+    /// Reopening failed with audio still queued: the source's rate, to try again at.
+    reopen_rate: Option<u32>,
+    late_start: Option<LateStart>,
 }
 
 /// What the transitions ask about tracks, from the engine's lookups and the pipeline.
@@ -199,7 +224,120 @@ impl AudioPath {
             heard_pos: 0,
             visual: VisualTap::default(),
             meter: clock::OutputMeter::default(),
+            quiet_since: None,
+            resting: false,
+            reopen_rate: None,
+            late_start: None,
         })
+    }
+
+    /// Let the output rest while nothing plays, and wake it for the next audio. Called at the
+    /// end of each tick, once the ring's hold says whether anything is to be heard.
+    ///
+    /// Paused, the ring hands the device silence. A device left open so keeps Android's mixer,
+    /// the CPU and the Bluetooth link busy for as long as the pause lasts, and tells a headset
+    /// that music still plays, so its button sends "pause" again instead of "play" (#81). So
+    /// after [`REST_AFTER_NS`] of silence the output is closed. What is queued stays in the
+    /// ring and carries on through the new stream, at the same rate and in the same format.
+    ///
+    /// `soon`: a track is loading, so audio follows. The output stays open (or opens) for it:
+    /// a synced group's start is then placed on a device clock that already runs, and nothing
+    /// of the track's beginning is lost to opening the device.
+    pub(crate) fn rest(&mut self, now_ns: i64, soon: bool, src: Option<&mut dyn AudioSource>) {
+        let ring = &self.out.ring;
+        if soon || !ring.is_held() || ring.start_pending() || self.late_start.is_some() {
+            self.quiet_since = None;
+            if self.resting {
+                self.wake(src);
+            } else if let Some(rate) = self.reopen_rate {
+                // No device took it last time. What is queued waits for one (`fill` opens the
+                // output only for new audio, once the old has played out).
+                let source = self.current_source;
+                match src {
+                    Some(s) => self.open_output(rate, source, s),
+                    None => self.open_output(rate, source, &mut NoSource),
+                };
+            }
+            self.settle_start(now_ns);
+            return;
+        }
+        if self.resting || !self.meter.is_open() || !self.output.rests() {
+            return;
+        }
+        let since = *self.quiet_since.get_or_insert(now_ns);
+        if now_ns.saturating_sub(since) >= REST_AFTER_NS {
+            self.output.close();
+            self.meter.closed();
+            self.resting = true;
+        }
+    }
+
+    /// Open the output again as it was. If that fails (the device changed meanwhile), set it
+    /// up afresh.
+    fn wake(&mut self, src: Option<&mut dyn AudioSource>) {
+        self.resting = false;
+        let Some(rate) = self.pipeline.out_rate() else {
+            return; // nothing set up any more: the next audio opens it
+        };
+        let ring = self.out.ring.clone();
+        match self.output.open(&ring, rate, self.out_encoding) {
+            Ok(o) => {
+                self.device = o.device;
+                self.meter.opened();
+            }
+            Err(_) => self.reopen_output(src),
+        }
+    }
+
+    /// A timed start asked for while the output rested: once the reopened device says when its
+    /// frames are heard, place the start on its clock. By then the time may have passed: the
+    /// ring drops what should have been heard since, so a synced player still joins in step.
+    fn settle_start(&mut self, now_ns: i64) {
+        let Some(s) = self.late_start.as_mut() else {
+            return;
+        };
+        let ring = &self.out.ring;
+        if !ring.is_held() || (s.armed && !ring.start_pending()) {
+            // Started, or something else let the audio go: there is nothing left to place.
+            self.cancel_start();
+            return;
+        }
+        if s.armed {
+            return;
+        }
+        let Some(rate) = self.pipeline.out_rate() else {
+            self.late_start = None;
+            return;
+        };
+        let given_up = now_ns.saturating_sub(s.since_ns) >= CLOCK_WAIT_NS;
+        let frame = match self.output.presentation() {
+            Presentation::At(ts) if ts.usable(now_ns) => clock::frame_for(ts, rate, s.target_ns),
+            Presentation::At(_) | Presentation::Unavailable if !given_up => return,
+            _ => handed_over_frame(ring, rate, now_ns, s.target_ns),
+        };
+        ring.start_at(frame.max(0) as u64);
+        s.armed = true;
+    }
+
+    /// A timed start waits for the output to wake: the ring releases its hold itself.
+    pub(crate) fn waking(&self) -> bool {
+        self.late_start.is_some()
+    }
+
+    /// Forget a timed start that has not happened yet (the hold stays as it is).
+    pub(crate) fn cancel_start(&mut self) {
+        self.late_start = None;
+        self.out.ring.cancel_start();
+    }
+
+    /// With the output resting nothing reads the ring, so nothing would apply what was just
+    /// dropped from it and give the space back: do it here.
+    fn settle_ring(&self) {
+        if self.resting
+            && let Some(mut consumer) = self.out.ring.consumer()
+        {
+            consumer.read(&mut []);
+        }
     }
 
     /// How the output's position is known now, for the status.
@@ -272,15 +410,21 @@ impl AudioPath {
             OutputCorrection::Skip { ms } => ring.skip(frames(ms)),
             OutputCorrection::StartAt { at_ms } => {
                 let target_ns = host_ns(at_ms);
+                if self.resting {
+                    // The device has no clock yet: placed once it is awake (`settle_start`).
+                    ring.set_hold(true);
+                    self.late_start = Some(LateStart {
+                        target_ns,
+                        since_ns: now_ns,
+                        armed: false,
+                    });
+                    return true;
+                }
+                self.late_start = None;
                 let target = match self.output.timestamp() {
                     Some(ts) if ts.usable(now_ns) => clock::frame_for(ts, rate, target_ns),
                     // No timestamp yet: assume what is handed over is heard at once.
-                    _ => {
-                        let ahead = (i128::from(target_ns) - i128::from(now_ns)) * i128::from(rate)
-                            / 1_000_000_000;
-                        (i128::from(ring.device_frames()) + ahead).clamp(0, i128::from(i64::MAX))
-                            as i64
-                    }
+                    _ => handed_over_frame(ring, rate, now_ns, target_ns),
                 };
                 ring.start_at(target.max(0) as u64);
                 return true;
@@ -291,8 +435,10 @@ impl AudioPath {
 
     /// Drop audio queued between the source and the speaker (a flush, a skip, a seek).
     pub(crate) fn drop_queued_audio(&mut self) {
-        self.out.ring.cancel_start();
+        self.cancel_start();
+        self.reopen_rate = None; // nothing queued any more: `fill` opens it for what follows
         self.producer.discard_all();
+        self.settle_ring();
         self.pipeline.reset();
         self.transitions.reset();
         self.visual.flush();
@@ -305,6 +451,7 @@ impl AudioPath {
         self.transitions.trim_after(keep);
         if let Some(at) = self.pipeline.trim_after(keep) {
             self.producer.discard_from(at);
+            self.settle_ring();
         }
         if self.planned_seq.is_some_and(|s| s > keep) {
             self.planned_seq = None;
@@ -320,12 +467,22 @@ impl AudioPath {
     pub(crate) fn close_output(&mut self, src: Option<&mut dyn AudioSource>) {
         self.output.close();
         self.meter.closed();
+        self.awake();
+        self.late_start = None;
+        self.reopen_rate = None;
         self.clear_mixer_attributes();
         self.route_state = RouteState::default();
         self.out_encoding = PcmEncoding::Float;
         if let Some(p) = src {
             p.set_fixed_volume(false);
         }
+    }
+
+    /// The output was closed or opened by something else than [`AudioPath::rest`]: it is not
+    /// resting, and any silence is counted from now.
+    fn awake(&mut self) {
+        self.resting = false;
+        self.quiet_since = None;
     }
 
     /// Restore Android's normal mixing, through the negotiator that set the attributes
@@ -496,6 +653,7 @@ impl AudioPath {
         }
         self.output.close();
         self.meter.closed();
+        self.awake();
         self.current_source = source;
         let spec = SourceSpec {
             rate,
@@ -595,6 +753,7 @@ impl AudioPath {
 
     fn output_ready(&mut self, device: String, encoding: PcmEncoding, bits: Option<u32>) {
         self.device = device;
+        self.reopen_rate = None;
         self.out_encoding = encoding;
         self.pipeline.set_output_bits(bits);
         self.output_failed_at = None;
@@ -605,8 +764,16 @@ impl AudioPath {
         let Some(src_rate) = self.pipeline.src_rate() else {
             return;
         };
+        self.try_reopen(src_rate, src);
+        if !self.meter.is_open() {
+            self.reopen_rate = Some(src_rate);
+        }
+    }
+
+    fn try_reopen(&mut self, src_rate: u32, src: Option<&mut dyn AudioSource>) {
         self.output.close();
         self.meter.closed();
+        self.awake();
         self.output_failed_at = None;
         self.signal_dirty = true;
         if self.negotiator().is_some() || self.route_state.direct {
@@ -670,6 +837,13 @@ impl AudioPath {
             route: self.route_state.clone(),
         }))
     }
+}
+
+/// The device frame heard at `target_ns` if what is handed over is heard at once (the output
+/// can't say, or not yet).
+fn handed_over_frame(ring: &Ring, rate: u32, now_ns: i64, target_ns: i64) -> i64 {
+    let ahead = (i128::from(target_ns) - i128::from(now_ns)) * i128::from(rate) / 1_000_000_000;
+    (i128::from(ring.device_frames()) + ahead).clamp(0, i128::from(i64::MAX)) as i64
 }
 
 /// A stand-in source when the output must be reopened with no source at hand.
@@ -739,7 +913,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::player::clock::{OutputClock, Presentation, Timestamp};
+    use crate::player::clock::{OutputClock, Timestamp};
     use crate::player::ring::Consumer;
 
     /// What the fake output reports, and the ring's consumer it took (the "device").
@@ -748,6 +922,19 @@ mod tests {
         presentation: Option<Presentation>,
         buffer: Option<u64>,
         consumer: Option<Consumer>,
+        /// Every open so far, and how many of the next ones fail.
+        opens: Vec<(u32, PcmEncoding)>,
+        fail_opens: u32,
+        /// A host that pulls PCM itself: never rests.
+        host: bool,
+        /// The device has just gone (headphones unplugged).
+        gone: bool,
+    }
+
+    impl FakeState {
+        fn is_open(&self) -> bool {
+            self.consumer.is_some()
+        }
     }
 
     /// A test double for an output device: opens at any rate, reports whatever timestamp
@@ -763,6 +950,11 @@ mod tests {
         ) -> Result<super::super::output::Opened, String> {
             let mut s = self.0.lock().unwrap();
             s.consumer = None;
+            if s.fail_opens > 0 {
+                s.fail_opens -= 1;
+                return Err("no such device".into());
+            }
+            s.opens.push((rate, encoding));
             s.consumer = Some(ring.consumer().ok_or("in use")?);
             ring.reset_device_clock();
             Ok(super::super::output::Opened {
@@ -777,7 +969,7 @@ mod tests {
         }
 
         fn poll_event(&mut self) -> Option<OutputEvent> {
-            None
+            std::mem::take(&mut self.0.lock().unwrap().gone).then_some(OutputEvent::Disconnected)
         }
 
         fn timestamp(&self) -> Option<Timestamp> {
@@ -797,6 +989,10 @@ mod tests {
 
         fn buffer_frames(&self) -> Option<u64> {
             self.0.lock().unwrap().buffer
+        }
+
+        fn rests(&self) -> bool {
+            !self.0.lock().unwrap().host
         }
     }
 
@@ -896,5 +1092,421 @@ mod tests {
         assert!(path.output_clock().clock.is_some());
         path.close_output(None);
         assert_eq!(path.output_clock().clock, None);
+    }
+
+    const MS: i64 = 1_000_000;
+
+    /// What the device hears next: `frames` frames of the left channel.
+    fn hear(state: &Arc<Mutex<FakeState>>, frames: usize) -> Vec<f32> {
+        let mut buf = vec![0f32; frames * CHANNELS];
+        let mut s = state.lock().unwrap();
+        s.consumer.as_mut().unwrap().read(&mut buf);
+        buf.chunks(CHANNELS).map(|f| f[0]).collect()
+    }
+
+    /// A path whose audio counts up (each frame's value is its number / 2^17), so a test can
+    /// tell which frame is heard; paused after `heard` frames.
+    fn counted_and_paused(heard: usize) -> (AudioPath, Arc<Mutex<FakeState>>) {
+        let (mut path, state) = path_with_audio();
+        path.drop_queued_audio();
+        let block: Vec<f32> = (0..RATE)
+            .flat_map(|i| [i as f32 / 131_072.0; CHANNELS])
+            .collect();
+        path.pipeline
+            .push_counted(&block, 1, None, None, None, u64::from(RATE));
+        assert!(path.pipeline.write_pending(&mut path.producer));
+        let got = hear(&state, heard);
+        assert_eq!(frame_no(*got.last().unwrap()), heard as u32 - 1);
+        path.out.ring.set_hold(true);
+        (path, state)
+    }
+
+    fn frame_no(v: f32) -> u32 {
+        (v * 131_072.0).round() as u32
+    }
+
+    /// Ticks (every 20 ms) from `from` to `to`, ms.
+    fn ticks(path: &mut AudioPath, from: i64, to: i64) {
+        let mut t = from;
+        while t <= to {
+            path.rest(t * MS, false, None);
+            t += 20;
+        }
+    }
+
+    /// Regression (#81): paused, the output kept playing silence. Android then kept the
+    /// Bluetooth link streaming, and a headset that goes by that sent "pause" again when its
+    /// button was pressed to resume. Paused for a moment it is closed, and resuming carries
+    /// on with the very next frame.
+    #[test]
+    fn a_paused_output_rests_and_resumes_at_the_next_frame() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 480);
+        assert!(
+            state.lock().unwrap().is_open(),
+            "what it holds is still heard"
+        );
+        ticks(&mut path, 500, 520);
+        assert!(!state.lock().unwrap().is_open(), "closed while paused");
+        assert_eq!(path.output_clock().clock, None);
+        ticks(&mut path, 540, 60_000);
+        assert_eq!(state.lock().unwrap().opens.len(), 1, "and it stays closed");
+        // Resume.
+        path.out.ring.set_hold(false);
+        path.rest(60_020 * MS, false, None);
+        assert_eq!(
+            state.lock().unwrap().opens,
+            vec![(RATE, PcmEncoding::Float); 2],
+            "opened again as it was"
+        );
+        let got = hear(&state, 480);
+        assert_eq!(frame_no(got[0]), 9_600, "nothing lost, nothing repeated");
+        assert_eq!(frame_no(got[479]), 10_079);
+        // What was heard is still counted once.
+        assert_eq!(path.played(), 10_080);
+        assert_eq!(path.played(), 0);
+    }
+
+    /// A pause shorter than that, and the gap between two tracks, leave the output alone.
+    #[test]
+    fn a_short_silence_does_not_close_the_output() {
+        let (mut path, state) = counted_and_paused(9_600);
+        for round in 0..10 {
+            let from = round * 1_000;
+            path.out.ring.set_hold(true);
+            ticks(&mut path, from, from + 480);
+            path.out.ring.set_hold(false);
+            ticks(&mut path, from + 500, from + 980);
+        }
+        assert!(state.lock().unwrap().is_open());
+        assert_eq!(state.lock().unwrap().opens.len(), 1);
+    }
+
+    /// A track is loading: the output stays open, and one that rests opens for it, however
+    /// long it takes (a synced group waits for its slowest player).
+    #[test]
+    fn the_output_is_open_while_a_track_loads() {
+        let (mut path, state) = counted_and_paused(9_600);
+        for t in 0..200 {
+            path.rest(t * 20 * MS, true, None);
+        }
+        assert_eq!(state.lock().unwrap().opens.len(), 1);
+        assert!(state.lock().unwrap().is_open());
+        ticks(&mut path, 4_000, 4_600);
+        assert!(!state.lock().unwrap().is_open());
+        path.rest(4_620 * MS, true, None);
+        assert!(state.lock().unwrap().is_open(), "opened before the start");
+        assert!(path.out.ring.is_held(), "still silent");
+    }
+
+    /// A host that pulls PCM itself keeps its output: it would take a closed one for the end.
+    #[test]
+    fn a_pulling_hosts_output_never_rests() {
+        let (mut path, state) = counted_and_paused(9_600);
+        state.lock().unwrap().host = true;
+        ticks(&mut path, 0, 60_000);
+        assert!(state.lock().unwrap().is_open());
+        assert_eq!(state.lock().unwrap().opens.len(), 1);
+    }
+
+    /// Seeking again and again while paused: nothing reads the ring, yet each seek gives the
+    /// space of the audio it drops back, and what is heard on resuming is the last one's.
+    #[test]
+    fn seeks_while_resting_do_not_fill_the_ring() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        assert!(!state.lock().unwrap().is_open());
+        for seek in 1..=40u32 {
+            path.drop_queued_audio();
+            assert!(path.out.ring.is_empty(), "seek {seek}");
+            let block = vec![seek as f32 / 64.0; RATE as usize * CHANNELS];
+            path.pipeline
+                .push_counted(&block, 1 + seek, None, None, None, u64::from(RATE));
+            assert!(
+                path.pipeline.write_pending(&mut path.producer),
+                "seek {seek}: the ring is full"
+            );
+        }
+        path.out.ring.set_hold(false);
+        path.rest(700 * MS, false, None);
+        assert_eq!(hear(&state, 4)[0], 40.0 / 64.0);
+    }
+
+    /// The next track dropped while resting (`strm f`): the current one is kept, whole.
+    #[test]
+    fn a_partial_flush_while_resting_keeps_the_current_track() {
+        let (mut path, state) = counted_and_paused(9_600);
+        let next = vec![0.9f32; 4_800 * CHANNELS];
+        path.pipeline
+            .push_counted(&next, 2, None, None, None, 4_800);
+        assert!(path.pipeline.write_pending(&mut path.producer));
+        ticks(&mut path, 0, 600);
+        path.trim_after(1);
+        assert_eq!(path.out.ring.len(), (RATE as usize - 9_600) * CHANNELS);
+        path.out.ring.set_hold(false);
+        path.rest(700 * MS, false, None);
+        let got = hear(&state, RATE as usize - 9_600 + 100);
+        assert_eq!(frame_no(got[0]), 9_600);
+        assert_eq!(frame_no(got[RATE as usize - 9_601]), RATE - 1);
+        assert!(got[RATE as usize - 9_600..].iter().all(|v| *v == 0.0));
+    }
+
+    /// The device went away during the pause (Bluetooth off): waking falls back to setting
+    /// the output up afresh, and the audio queued carries on there.
+    #[test]
+    fn waking_on_another_device_sets_the_output_up_afresh() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        state.lock().unwrap().fail_opens = 1;
+        path.out.ring.set_hold(false);
+        path.rest(700 * MS, false, None);
+        assert!(state.lock().unwrap().is_open());
+        assert_eq!(frame_no(hear(&state, 4)[0]), 9_600);
+    }
+
+    /// The time between two tries to open a failed output has passed.
+    fn retry_is_due(path: &mut AudioPath) {
+        let at = path.output_failed_at.expect("the output failed");
+        path.output_failed_at = at.checked_sub(OUTPUT_RETRY);
+    }
+
+    /// No device takes the audio on waking (a call has them all): the error is reported, and
+    /// once one does the queued audio plays on by itself. It used to stay silent for good:
+    /// the next try waited for the queue to play out, with nothing to play it.
+    #[test]
+    fn waking_with_no_device_plays_on_when_one_is_back() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        state.lock().unwrap().fail_opens = u32::MAX;
+        path.out.ring.set_hold(false);
+        ticks(&mut path, 700, 900);
+        assert!(!state.lock().unwrap().is_open());
+        assert!(path.take_error().is_some());
+        let tries = u32::MAX - state.lock().unwrap().fail_opens;
+        ticks(&mut path, 920, 1_200);
+        let more = u32::MAX - state.lock().unwrap().fail_opens;
+        assert_eq!(tries, more, "not tried on every tick");
+        // Paused meanwhile: nothing is opened for silence.
+        path.out.ring.set_hold(true);
+        retry_is_due(&mut path);
+        ticks(&mut path, 1_220, 1_400);
+        assert_eq!(u32::MAX - state.lock().unwrap().fail_opens, more);
+        path.out.ring.set_hold(false);
+        path.rest(1_420 * MS, false, None);
+        assert!(u32::MAX - state.lock().unwrap().fail_opens > more);
+        // A device again.
+        state.lock().unwrap().fail_opens = 0;
+        retry_is_due(&mut path);
+        path.rest(4_000 * MS, false, None);
+        assert_eq!(frame_no(hear(&state, 4)[0]), 9_600, "nothing lost");
+    }
+
+    /// The same for a device that goes while playing, with no other to take over at once.
+    #[test]
+    fn a_lost_device_plays_on_when_another_is_there() {
+        let (mut path, state) = counted_and_paused(9_600);
+        path.out.ring.set_hold(false);
+        state.lock().unwrap().gone = true;
+        state.lock().unwrap().fail_opens = u32::MAX;
+        path.poll_output(None);
+        path.rest(0, false, None);
+        assert!(!state.lock().unwrap().is_open());
+        state.lock().unwrap().fail_opens = 0;
+        retry_is_due(&mut path);
+        path.rest(2_000 * MS, false, None);
+        assert_eq!(frame_no(hear(&state, 4)[0]), 9_600);
+    }
+
+    /// A DAC change during the pause sets the output up again, then it rests again.
+    #[test]
+    fn renegotiating_while_resting_rests_again() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        path.renegotiate = true;
+        path.poll_output(None);
+        assert!(state.lock().unwrap().is_open());
+        ticks(&mut path, 620, 1_200);
+        assert!(!state.lock().unwrap().is_open());
+        path.out.ring.set_hold(false);
+        path.rest(1_220 * MS, false, None);
+        assert_eq!(frame_no(hear(&state, 4)[0]), 9_600);
+    }
+
+    /// A synced group resumes at an exact time, on a player whose output rests: the device
+    /// opens at once, its clock says when frames are heard, and the start is placed on it.
+    #[test]
+    fn a_timed_start_waits_for_the_woken_devices_clock() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        state.lock().unwrap().presentation = Some(Presentation::Unavailable);
+        // At 1000 ms: start at 1200 ms.
+        let start = OutputCorrection::StartAt { at_ms: 1_200 };
+        assert!(path.apply_correction(start, 1_000 * MS, |ms| ms as i64 * MS));
+        path.rest(1_000 * MS, false, None);
+        assert!(state.lock().unwrap().is_open());
+        assert!(path.waking() && path.out.ring.is_held());
+        // Silence while the device starts: 40 ms handed over.
+        assert!(hear(&state, 1_920).iter().all(|v| *v == 0.0));
+        path.rest(1_040 * MS, false, None);
+        assert!(!path.out.ring.start_pending(), "no clock yet");
+        // The device now says frame 960 is heard at 1060 ms, so 1200 ms is frame 7680.
+        state.lock().unwrap().presentation = Some(Presentation::At(Timestamp {
+            frame: 960,
+            at_ns: 1_060 * MS,
+        }));
+        path.rest(1_060 * MS, false, None);
+        assert!(path.out.ring.start_pending());
+        let got = hear(&state, 7_680);
+        let first = got.iter().position(|v| *v != 0.0).unwrap();
+        assert_eq!(1_920 + first, 7_680, "to the frame");
+        assert_eq!(frame_no(got[first]), 9_600);
+        path.rest(1_080 * MS, false, None);
+        assert!(!path.waking());
+    }
+
+    /// The clock comes only after the start's time: what should have been heard since is
+    /// dropped, so the player is in step from its first frame.
+    #[test]
+    fn a_timed_start_missed_while_waking_joins_in_step() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        state.lock().unwrap().presentation = Some(Presentation::Unavailable);
+        let start = OutputCorrection::StartAt { at_ms: 1_050 };
+        assert!(path.apply_correction(start, 1_000 * MS, |ms| ms as i64 * MS));
+        path.rest(1_000 * MS, false, None);
+        hear(&state, 4_800);
+        // Frame 4800 is heard at 1100 ms: the start was due 50 ms (2400 frames) before it.
+        state.lock().unwrap().presentation = Some(Presentation::At(Timestamp {
+            frame: 4_800,
+            at_ns: 1_100 * MS,
+        }));
+        path.rest(1_100 * MS, false, None);
+        let got = hear(&state, 480);
+        assert_eq!(frame_no(got[0]), 9_600 + 2_400);
+        path.rest(1_120 * MS, false, None);
+        assert!(!path.waking());
+    }
+
+    /// A device that never says when its frames are heard: the start is not held for ever.
+    #[test]
+    fn a_timed_start_does_not_wait_for_ever_for_a_clock() {
+        for pres in [
+            Some(Presentation::Unavailable),
+            None, // no timestamps at all: nothing to wait for
+        ] {
+            let (mut path, state) = counted_and_paused(9_600);
+            ticks(&mut path, 0, 600);
+            state.lock().unwrap().presentation = pres;
+            let start = OutputCorrection::StartAt { at_ms: 1_100 };
+            assert!(path.apply_correction(start, 1_000 * MS, |ms| ms as i64 * MS));
+            let mut heard = None;
+            for t in 0..60 {
+                path.rest((1_000 + t * 20) * MS, false, None);
+                if hear(&state, 960).iter().any(|v| *v != 0.0) {
+                    heard = Some(t * 20);
+                    break;
+                }
+            }
+            let at = heard.expect("it starts");
+            assert!(at <= 640, "{pres:?}: {at} ms");
+            path.rest(3_000 * MS, false, None);
+            assert!(!path.waking());
+        }
+    }
+
+    /// Paused again before the timed start: it is forgotten, and the output rests again.
+    #[test]
+    fn a_timed_start_cancelled_while_waking_leaves_nothing_behind() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        state.lock().unwrap().presentation = Some(Presentation::Unavailable);
+        let start = OutputCorrection::StartAt { at_ms: 1_200 };
+        assert!(path.apply_correction(start, 1_000 * MS, |ms| ms as i64 * MS));
+        path.rest(1_000 * MS, false, None);
+        path.cancel_start();
+        assert!(!path.waking());
+        ticks(&mut path, 1_020, 1_600);
+        assert!(!state.lock().unwrap().is_open());
+        path.out.ring.set_hold(false);
+        path.rest(1_620 * MS, false, None);
+        assert_eq!(frame_no(hear(&state, 4)[0]), 9_600);
+    }
+
+    /// The hold is let go by something else (playing on with the server away) while a start
+    /// waits: the audio plays, and the start does not keep the output from resting later.
+    #[test]
+    fn a_released_hold_ends_a_waiting_start() {
+        let (mut path, state) = counted_and_paused(9_600);
+        ticks(&mut path, 0, 600);
+        state.lock().unwrap().presentation = Some(Presentation::Unavailable);
+        let start = OutputCorrection::StartAt { at_ms: 1_200 };
+        assert!(path.apply_correction(start, 1_000 * MS, |ms| ms as i64 * MS));
+        path.out.ring.set_hold(false);
+        path.rest(1_000 * MS, false, None);
+        assert!(!path.waking());
+        assert_eq!(frame_no(hear(&state, 4)[0]), 9_600);
+        path.out.ring.set_hold(true);
+        ticks(&mut path, 1_020, 1_600);
+        assert!(!state.lock().unwrap().is_open());
+    }
+
+    /// Any order of pausing, resuming, seeking, loading, timed starts, device changes and
+    /// failures: no panic, and once playing with a device there, audio is heard.
+    #[test]
+    fn random_rests_and_wakes_always_play_in_the_end() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for round in 0..200 {
+            let (mut path, state) = counted_and_paused(960);
+            let mut t = 0i64;
+            for _ in 0..60 {
+                t += rnd(400) as i64;
+                match rnd(9) {
+                    0 | 1 => path.out.ring.set_hold(true),
+                    2 => path.out.ring.set_hold(false),
+                    3 => path.drop_queued_audio(),
+                    4 => {
+                        let c = OutputCorrection::StartAt {
+                            at_ms: (t + rnd(400) as i64) as u64,
+                        };
+                        path.apply_correction(c, t * MS, |ms| ms as i64 * MS);
+                    }
+                    5 => path.cancel_start(),
+                    6 => {
+                        path.renegotiate = true;
+                        path.poll_output(None);
+                    }
+                    7 => {
+                        state.lock().unwrap().presentation = match rnd(3) {
+                            0 => None,
+                            1 => Some(Presentation::Unavailable),
+                            _ => Some(Presentation::At(Timestamp {
+                                frame: rnd(100_000) as i64,
+                                at_ns: t * MS,
+                            })),
+                        };
+                    }
+                    _ => {}
+                }
+                path.rest(t * MS, rnd(5) == 0, None);
+                if state.lock().unwrap().is_open() {
+                    hear(&state, rnd(960) as usize + 1);
+                }
+            }
+            path.drop_queued_audio();
+            let block = vec![0.5f32; 9_600 * CHANNELS];
+            path.pipeline
+                .push_counted(&block, 9, None, None, None, 9_600);
+            assert!(path.pipeline.write_pending(&mut path.producer));
+            path.out.ring.set_hold(false);
+            path.rest((t + 20) * MS, false, None);
+            // Skips and silences are not used here, so the next frame is audible.
+            assert_eq!(hear(&state, 16)[0], 0.5, "round {round}");
+        }
     }
 }

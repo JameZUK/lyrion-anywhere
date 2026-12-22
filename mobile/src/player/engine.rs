@@ -2045,6 +2045,25 @@ impl Engine {
     }
 
     fn on_tick(&mut self) {
+        self.tick();
+        // With the hold decided: the output rests while nothing plays, and is there again for
+        // a track that loads (unless the user paused meanwhile).
+        let loading = self.takeover.is_none()
+            && !self.shared.out.hold.load(Ordering::Acquire)
+            && self.player.as_ref().is_some_and(|p| {
+                matches!(
+                    p.status().output,
+                    OutputState::Waiting | OutputState::Loaded
+                )
+            });
+        let src = match self.takeover.as_mut() {
+            Some(t) => Some(&mut t.source as &mut dyn AudioSource),
+            None => self.player.as_mut().map(|p| p as &mut dyn AudioSource),
+        };
+        self.audio.rest(mono_ns(), loading, src);
+    }
+
+    fn tick(&mut self) {
         self.settle_network();
         if self.open && self.greeted_at.is_some_and(|t| t.elapsed() >= STABLE_AFTER) {
             self.greeted_at = None;
@@ -2143,11 +2162,14 @@ impl Engine {
         self.was_playing = playing;
         let user_hold = self.shared.out.hold.load(Ordering::Acquire);
         // A timed start armed in the ring releases the hold itself, at the exact frame:
-        // leave it alone until the core's start time has come.
-        let timed = self.timed_start && matches!(state, OutputState::Paused { until: Some(_) });
+        // leave it alone until the core's start time has come, or, on an output that is only
+        // just waking, until it has started (in step, by dropping what is late).
+        let timed = self.timed_start
+            && (matches!(state, OutputState::Paused { until: Some(_) })
+                || (playing && self.audio.waking()));
         if self.timed_start && (!timed || user_hold) {
             self.timed_start = false;
-            ring.cancel_start();
+            self.audio.cancel_start();
         }
         if !timed || user_hold {
             ring.set_hold(user_hold || !playing);

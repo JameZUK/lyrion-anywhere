@@ -153,6 +153,7 @@ class OfflineSessionPlayer(
     private val requests: PlayRequests? = null,
 ) : SimpleBasePlayer(looper) {
     private var snapshot = snapshots.value
+    private val settler = PressSettler()
     private val main = Handler(looper).asCoroutineDispatcher()
 
     /** A play request is under way: it starts playback itself. */
@@ -174,14 +175,26 @@ class OfflineSessionPlayer(
         return SettableFuture.create<Any?>().apply { set(null) }
     }
 
-    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> =
-        done {
-            when {
-                playWhenReady && requesting -> {}
-                playWhenReady -> offline.play()
-                else -> offline.pause()
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (playWhenReady && requesting) return done {}
+        return press(playWhenReady) { if (playWhenReady) offline.play() else offline.pause() }
+    }
+
+    /** Play or pause: the session shows [playing] until the engine's state does ([PressSettler]). */
+    private fun press(playing: Boolean, command: () -> Unit): ListenableFuture<*> {
+        val press = settler.press()
+        command()
+        val f = SettableFuture.create<Any?>()
+        scope.launch(main) {
+            try {
+                settler.settle(press, snapshots) { mapOffline(it.state).playWhenReady == playing }
+                snapshot = snapshots.value
+            } finally {
+                f.set(null)
             }
         }
+        return f
+    }
 
     override fun handlePrepare(): ListenableFuture<*> = done {}
 
@@ -202,7 +215,7 @@ class OfflineSessionPlayer(
         return f
     }
 
-    override fun handleStop(): ListenableFuture<*> = done { offline.pause() }
+    override fun handleStop(): ListenableFuture<*> = press(false) { offline.pause() }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> =
         done { offline.setShuffle(shuffleModeEnabled) }

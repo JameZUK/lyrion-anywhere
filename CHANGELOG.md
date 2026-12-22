@@ -2,6 +2,16 @@
 
 Dated entries, newest first.
 
+## 2026-12-22: Android: a headset's button pauses but does not resume (#81)
+
+Reported with 1.19.1: the button on a pair of Bluetooth earbuds pauses the music but does not start it again, in the app, in the background or on the lock screen, even straight after the pause. Skipping works, and so does taking an earbud out and putting it back, which sends a plain "play". So the button sends "pause" again: the headset believes the music is still playing. Two things told it so.
+
+- **The output stayed open while paused.** The engine kept its AAudio stream running and fed it silence, so Android kept the Bluetooth link streaming for as long as the pause lasted (and the phone's audio hardware awake with it). The output is now closed half a second after the sound stops (a pause, a stop, the end of the queue) and opened again for the next audio. What is queued stays queued: resuming plays on with the very next frame, at the same rate and in the same format, or on another device if the first one has gone. It stays open while a track loads, and in the short gap between two tracks. This covers streaming, downloads, and playing on with the server away.
+- **One press was reported as "paused, playing, paused".** The server answers a pause before its new state arrives, and the media session went by the old state in between. The session (streaming and downloads) now shows what was pressed until the player's own state does, or for at most 3 s if nothing comes of it; a newer press replaces an older one.
+- **Synced groups:** a start at a given time needs the device's clock, and a stream that has just been opened has none yet. The start is placed once the device reports one (for at most 0.6 s), and what should have been heard by then is skipped, so the phone still joins in step. A new track is not affected, because the output is open while it loads; resuming a paused group can lose the first moment on the phone.
+- **Silent for good after a device could not be opened** (found while reviewing this). If no output would open on resuming, or when one was unplugged, the next try waited for the queued audio to play out, with nothing to play it; only a skip or a seek brought the sound back. It is now tried again every 2 s while something should be heard, and carries on where it was.
+- **Tests:** the output's rest and return at every level (audio path with a fake device, including lost devices, seeks while closed and random orders of events; the whole engine against a fake LMS, bit for bit; the downloads player), and the session's reported states. Five of the session tests fail without the fix. **Not proven:** which of the two the reporter's earbuds go by; that needs the headset.
+
 ## 2026-12-21: dependencies
 
 - **Dependabot's open pull requests, checked and merged together:** the Rust group (serde 1.0.230, tokio 1.54.2, hyper 1.13.1, rustls 0.23.49, ureq 3.6.0, rubato 5.1.1 and others), rusqlite 0.43, qrcode 0.15, UniFFI 0.33, the web group (SvelteKit 3.5.3, Svelte 5.61.1, Vite 8.4.4), jsdom 31, Playwright 1.66, Rust 1.100 images and three GitHub actions. `cargo deny` failed on every one of them for reasons of its own: the `serde_json` advisory below and two yanked crates (`serde` 1.0.229, `pin-project-lite` 0.2.17), both updated.

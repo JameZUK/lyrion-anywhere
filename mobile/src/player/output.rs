@@ -59,6 +59,15 @@ pub trait AudioOutput: Send {
             None => Presentation::Unsupported,
         }
     }
+
+    /// Close this output while nothing plays (paused, stopped), and open it again for the
+    /// next audio? A device should: an open stream plays silence, so Android keeps the phone
+    /// awake and the Bluetooth link streaming, and a headset that goes by that sends "pause"
+    /// again when its button is pressed to resume (#81). A host that pulls PCM itself runs
+    /// its own output.
+    fn rests(&self) -> bool {
+        false
+    }
     /// Frames the device holds between being handed over and being heard (its buffer), if
     /// it can tell: what is taken off what was handed over when there is no timestamp.
     fn buffer_frames(&self) -> Option<u64> {
@@ -71,6 +80,8 @@ pub struct PullSlot {
     pub consumer: Option<Consumer>,
     pub rate: u32,
     pub encoding: PcmEncoding,
+    /// Tests: rest while nothing plays, as a device does ([`AudioOutput::rests`]).
+    pub rests: bool,
 }
 
 impl Default for PullSlot {
@@ -79,6 +90,7 @@ impl Default for PullSlot {
             consumer: None,
             rate: 0,
             encoding: PcmEncoding::Float,
+            rests: false,
         }
     }
 }
@@ -121,6 +133,10 @@ impl AudioOutput for PullOutput {
         slot.consumer = None;
         slot.rate = 0;
         slot.encoding = PcmEncoding::Float;
+    }
+
+    fn rests(&self) -> bool {
+        self.slot.lock().unwrap().rests
     }
 
     fn poll_event(&mut self) -> Option<OutputEvent> {
@@ -279,6 +295,10 @@ mod aaudio {
                 // and then frees it (handing the ring's consumer back).
                 drop(s);
             }
+        }
+
+        fn rests(&self) -> bool {
+            true
         }
 
         fn poll_event(&mut self) -> Option<OutputEvent> {

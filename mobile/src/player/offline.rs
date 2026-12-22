@@ -225,6 +225,16 @@ impl Engine {
     }
 
     fn on_tick(&mut self) {
+        self.tick();
+        // With the hold decided: the output rests while nothing plays.
+        self.audio.rest(
+            super::clock::mono_ns(),
+            false,
+            Some(&mut self.source as &mut dyn AudioSource),
+        );
+    }
+
+    fn tick(&mut self) {
         let ring = self.shared.out.ring.clone();
         let played = self.audio.played();
         if played > 0 {
@@ -690,6 +700,24 @@ impl OfflinePlayer {
     pub fn read_pcm_int(&self, max_frames: u32) -> PcmIntBlock {
         let pull = self.run.lock().unwrap().as_ref().map(|r| r.pull.clone());
         read_int(pull, max_frames)
+    }
+}
+
+impl OfflinePlayer {
+    /// Tests: see [`super::LocalPlayer::debug_rest_output`].
+    #[doc(hidden)]
+    pub fn debug_rest_output(&self) {
+        if let Some(r) = self.run.lock().unwrap().as_ref() {
+            r.pull.lock().unwrap().rests = true;
+        }
+    }
+
+    /// Tests: see [`super::LocalPlayer::debug_output_open`].
+    #[doc(hidden)]
+    pub fn debug_output_open(&self) -> bool {
+        let run = self.run.lock().unwrap();
+        run.as_ref()
+            .is_some_and(|r| r.pull.lock().unwrap().consumer.is_some())
     }
 }
 

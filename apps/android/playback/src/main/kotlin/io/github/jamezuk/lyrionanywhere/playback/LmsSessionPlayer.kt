@@ -49,6 +49,7 @@ class LmsSessionPlayer(
 ) : SimpleBasePlayer(looper) {
     private var snapshot = snapshots.value
     private val holdover = SessionHoldover()
+    private val settler = PressSettler()
 
     /** What the session shows now (with a playlist kept through a gap, see [SessionHoldover]). */
     private var shown: SessionState = mapSnapshot(snapshot)
@@ -84,7 +85,7 @@ class LmsSessionPlayer(
             try {
                 block()
             } finally {
-                // The state follows from LMS's answer, not from the command.
+                // The state shown next is LMS's own, not the command's.
                 done.set(null)
             }
         }
@@ -93,13 +94,17 @@ class LmsSessionPlayer(
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         // Media3 follows a play request with "play": the request already plays.
-        val covered = playWhenReady && requesting
+        if (playWhenReady && requesting) return run {}
+        return press(playWhenReady) { if (playWhenReady) actions.play() else actions.pause() }
+    }
+
+    /** Play or pause: the session shows [playing] until LMS's own state does ([PressSettler]). */
+    private fun press(playing: Boolean, command: suspend () -> Unit): ListenableFuture<*> {
+        val press = settler.press()
         return run {
-            when {
-                covered -> {}
-                playWhenReady -> actions.play()
-                else -> actions.pause()
-            }
+            command()
+            settler.settle(press, snapshots) { mapSnapshot(it).playWhenReady == playing }
+            snapshot = snapshots.value
         }
     }
 
@@ -119,7 +124,7 @@ class LmsSessionPlayer(
         }
     }
 
-    override fun handleStop(): ListenableFuture<*> = run { actions.pause() }
+    override fun handleStop(): ListenableFuture<*> = press(false) { actions.pause() }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val mapped = shown

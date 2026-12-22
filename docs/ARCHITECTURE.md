@@ -440,7 +440,7 @@ flowchart TB
 `mobile/` is the native host, shared by Android and the planned iOS app. Kotlin (and later Swift) calls it as `suspend` functions through UniFFI.
 
 - **Network:** HTTPS with rustls and the platform's own certificate verifier (no bundled CA list); single-flight token refresh; the allow-listed commands with typed builders; artwork with the token in a header; an events stream that reconnects by itself.
-- **The engine** (`mobile/src/player`): the Slimproto tunnel with resume, stream downloads with byte-offset resume and the disk spool, the core's decoders, the DSP pipeline, and a lock-free ring buffer read by the output callback, which neither allocates nor locks. On Android the output is AAudio driven from Rust, opened at each track's sample rate.
+- **The engine** (`mobile/src/player`): the Slimproto tunnel with resume, stream downloads with byte-offset resume and the disk spool, the core's decoders, the DSP pipeline, and a lock-free ring buffer read by the output callback, which neither allocates nor locks. On Android the output is AAudio driven from Rust, opened at each track's sample rate, and closed while nothing plays.
 - **Two playback sources, one engine** (SPEC D14): the phone as an LMS player when online, and a local queue of downloads offline. Both get the same DSP, levelling, bit-perfect output and signal path.
 - **Also:** the download manager and offline index, the offline plays queue, transfer planning, station refills, the Android Auto id grammar, crash-report redaction.
 

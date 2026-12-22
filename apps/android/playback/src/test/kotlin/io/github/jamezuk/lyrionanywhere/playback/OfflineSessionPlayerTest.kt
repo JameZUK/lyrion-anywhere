@@ -202,6 +202,46 @@ class OfflineSessionPlayerTest {
         )
     }
 
+    /**
+     * Regression (#81): the engine reports a pause a moment after it was asked for. The
+     * session must not say "playing" in between: a headset keeps that, and its button then
+     * pauses again instead of resuming.
+     */
+    @Test
+    fun aPressedPauseIsNeverReportedAsPlayingAgain() {
+        val p = player()
+        val seen = mutableListOf<Boolean>()
+        p.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Called again with the same value when only the reason changes: not a change.
+                if (seen.lastOrNull() != playWhenReady) seen += playWhenReady
+            }
+        })
+        p.pause()
+        idle()
+        assertEquals(listOf("pause"), offline.calls)
+        assertFalse(p.playWhenReady)
+        offline.flow.value = dlState(playback = LocalPlayback.PAUSED)
+        idle()
+        assertEquals(listOf(false), seen)
+        p.play()
+        idle()
+        offline.flow.value = dlState()
+        idle()
+        assertEquals(listOf(false, true), seen)
+    }
+
+    /** Nothing came of the press: the queue's own state is shown again after a moment. */
+    @Test
+    fun aPressWithNoEffectGivesWayToTheTruth() {
+        val p = player()
+        p.pause()
+        idle()
+        assertFalse(p.playWhenReady)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(PressSettler.SETTLE_MS))
+        assertTrue(p.playWhenReady)
+    }
+
     @Test
     fun followsTheQueue() {
         val p = player()

@@ -322,6 +322,8 @@ async fn rig_opts(o: RigOpts) -> Rig {
             let b = p.read_pcm(want);
             if b.sample_rate > 0 {
                 consumed += b.samples.len() as u64 / 2;
+            } else {
+                started = None; // no output (it rests): a new one starts its own clock
             }
             let n = b.audio_samples as usize;
             if n > 0 {
@@ -499,6 +501,134 @@ async fn plays_flac_gaplessly_and_bit_perfectly_to_the_end() {
     assert!(!path.bit_perfect, "not claimed through the Android mixer");
     assert!(r.obs.saw(|s| s.playback == LocalPlayback::Playing));
     assert!(r.obs.saw(|s| s.connection == PlayerConnection::Connected));
+    r.player.stop();
+}
+
+/// A player whose output rests like a device's, pulled in real time, with `tracks` to serve.
+async fn resting_rig(tracks: &[Vec<u8>]) -> Rig {
+    let mut r = rig_opts(RigOpts {
+        pace: Some(1.0),
+        ..RigOpts::default()
+    })
+    .await;
+    r.player.debug_rest_output();
+    for t in tracks {
+        let plan = StreamPlan::whole(t.clone());
+        r.h.lms.streams.lock().unwrap().push_back(plan);
+    }
+    r.send(audg_full()).await;
+    r
+}
+
+/// Regression (#81): paused by LMS, the player kept its output open and played silence, so a
+/// Bluetooth headset went on believing music played and its button could not resume. The
+/// output is now closed soon after a pause, stays closed, keeps the position, and resuming
+/// plays on with the very next frame.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_player_closes_its_output_and_carries_on_where_it_was() {
+    let track = flac::encode(44_100, 16, &flac::noise(3 * 44_100, 16, 31));
+    let want = flac::decode(&track).1;
+    let mut r = resting_rig(&[track]).await;
+    let mac = r.mac;
+    r.send(strm_s(b'f', &mac)).await;
+    for round in 1..=2usize {
+        let at = r.pulled.frames() + 22_050;
+        let pulled = r.pulled.clone();
+        wait_for("audio", move || pulled.frames() >= at).await;
+        r.send(strm_frame(b'p', b'f', "")).await;
+        r.wait_event("STMp", round, 5).await;
+        let p = r.player.clone();
+        wait_for("the output closed", move || !p.debug_output_open()).await;
+        let (held, elapsed) = (r.pulled.frames(), r.player.status().elapsed_ms);
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert!(!r.player.debug_output_open(), "it stays closed");
+        }
+        assert_eq!(r.pulled.frames(), held);
+        assert_eq!(r.player.status().elapsed_ms, elapsed, "the position holds");
+        assert_eq!(r.player.status().playback, LocalPlayback::Paused);
+        r.send(strm_frame(b'u', b'f', "")).await;
+        r.wait_event("STMr", round, 5).await;
+    }
+    r.wait_event("STMu", 1, 30).await;
+    // The end of the music lets the output go too.
+    let p = r.player.clone();
+    wait_for("closed at the end", move || !p.debug_output_open()).await;
+    r.stop_pulling();
+    assert_bits_equal(&r.pulled.all(), &want, "paused twice");
+    assert_eq!(r.count("STMo"), 0, "resting is not an underrun");
+    r.player.stop();
+}
+
+/// Paused on the phone itself (the hold, before LMS's own pause lands): the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_player_held_by_the_phone_closes_its_output() {
+    let track = flac::encode(44_100, 16, &flac::noise(2 * 44_100, 16, 32));
+    let want = flac::decode(&track).1;
+    let mut r = resting_rig(&[track]).await;
+    let mac = r.mac;
+    r.send(strm_s(b'f', &mac)).await;
+    let pulled = r.pulled.clone();
+    wait_for("audio", move || pulled.frames() >= 11_025).await;
+    r.player.set_hold(true);
+    let p = r.player.clone();
+    wait_for("the output closed", move || !p.debug_output_open()).await;
+    r.player.set_hold(false);
+    r.wait_event("STMu", 1, 30).await;
+    r.stop_pulling();
+    assert_bits_equal(&r.pulled.all(), &want, "held once");
+    r.player.stop();
+}
+
+/// Stopped, then another track: the closed output opens for it, and the track is heard from
+/// its first frame.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_track_after_a_stop_opens_the_output_again() {
+    let first = flac::encode(44_100, 16, &flac::noise(5 * 44_100, 16, 33));
+    let second = flac::encode(44_100, 16, &flac::noise(44_100, 16, 34));
+    let want = flac::decode(&second).1;
+    let mut r = resting_rig(&[first, second]).await;
+    let mac = r.mac;
+    r.send(strm_s(b'f', &mac)).await;
+    let pulled = r.pulled.clone();
+    wait_for("audio", move || pulled.frames() >= 11_025).await;
+    r.send(strm_frame(b'q', b'f', "")).await;
+    let p = r.player.clone();
+    wait_for("the output closed", move || !p.debug_output_open()).await;
+    r.pulled.runs.lock().unwrap().clear();
+    r.send(strm_s(b'f', &mac)).await;
+    r.wait_event("STMu", 1, 30).await;
+    r.stop_pulling();
+    assert_bits_equal(&r.pulled.all(), &want, "the second track, whole");
+    r.player.stop();
+}
+
+/// A synced group loads a track, then waits for its slowest player: the output is open and
+/// silent all the while (its clock runs, for the start to be placed on), and the track then
+/// plays from its first frame.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_track_loaded_for_a_synced_start_keeps_the_output_open() {
+    let track = flac::encode(44_100, 16, &flac::noise(44_100, 16, 35));
+    let want = flac::decode(&track).1;
+    let mut r = resting_rig(&[track]).await;
+    let mac = r.mac;
+    let mut load = strm_s(b'f', &mac);
+    // Length (2), "strm" (4), the command, then autostart: '0' waits for `strm u`.
+    assert_eq!((load[6], load[7]), (b's', b'1'));
+    load[7] = b'0';
+    r.send(load).await;
+    r.wait_event("STMl", 1, 10).await;
+    let p = r.player.clone();
+    wait_for("the output open", move || p.debug_output_open()).await;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(r.player.debug_output_open(), "open while it waits");
+    }
+    assert_eq!(r.pulled.frames(), 0, "and silent");
+    r.send(strm_frame(b'u', b'f', "")).await;
+    r.wait_event("STMu", 1, 30).await;
+    r.stop_pulling();
+    assert_bits_equal(&r.pulled.all(), &want, "whole");
     r.player.stop();
 }
 

@@ -131,6 +131,94 @@ class LmsSessionPlayerTest {
         assertEquals(listOf("pause", "play", "next", "previous", "seek 30.0", "jump 0", "pause"), actions.calls)
     }
 
+    /** Every play state the session reported (what a headset or car is told), in order. */
+    private fun reported(p: Player): List<Boolean> {
+        val seen = mutableListOf<Boolean>()
+        p.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Called again with the same value when only the reason changes: not a change.
+                if (seen.lastOrNull() != playWhenReady) seen += playWhenReady
+            }
+        })
+        return seen
+    }
+
+    private fun lmsSays(mode: PlaybackMode, playback: LocalPlayback) {
+        snapshots.value = snapshots.value.copy(local = running(playback), status = lmsStatus(mode = mode))
+        idle()
+    }
+
+    /**
+     * Regression (#81): LMS answers a pause before its new state arrives. The session went by
+     * the old state for that moment, so a headset was told "paused, playing, paused"; one that
+     * kept the second sent "pause" again when its button was pressed to resume.
+     */
+    @Test
+    fun aPressedPauseIsNeverReportedAsPlayingAgain() {
+        val p = player()
+        val seen = reported(p)
+        p.pause()
+        idle() // LMS has answered; its state has not arrived yet
+        assertEquals(listOf("pause"), actions.calls)
+        // Something else about the player changes meanwhile (the volume, the queue).
+        snapshots.value = snapshots.value.copy(status = lmsStatus(elapsed = 13.0))
+        idle()
+        assertFalse(p.playWhenReady)
+        lmsSays(PlaybackMode.PAUSED, LocalPlayback.PAUSED)
+        assertFalse(p.playWhenReady)
+        assertEquals(listOf(false), seen)
+
+        p.play()
+        idle()
+        assertTrue(p.playWhenReady)
+        lmsSays(PlaybackMode.PLAYING, LocalPlayback.PLAYING)
+        assertEquals(listOf(false, true), seen)
+        // And changes made elsewhere are followed as before.
+        lmsSays(PlaybackMode.PAUSED, LocalPlayback.PAUSED)
+        assertEquals(listOf(false, true, false), seen)
+    }
+
+    /** Stop (some headsets send it for a long press) pauses LMS: the same holds. */
+    @Test
+    fun aPressedStopIsNeverReportedAsPlayingAgain() {
+        val p = player()
+        val seen = reported(p)
+        p.stop()
+        idle()
+        lmsSays(PlaybackMode.PAUSED, LocalPlayback.PAUSED)
+        assertFalse(p.isPlaying)
+        assertFalse("never playing again: $seen", true in seen)
+    }
+
+    /** A press LMS never acts on (it was lost): the truth is shown again after a moment. */
+    @Test
+    fun aPressWithNoEffectGivesWayToTheTruth() {
+        val p = player()
+        p.pause()
+        idle()
+        assertFalse(p.playWhenReady)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(PressSettler.SETTLE_MS))
+        assertTrue("still playing, so say so", p.playWhenReady)
+    }
+
+    /** Pause, then play again at once: the first press doesn't hold up the second. */
+    @Test
+    fun aNewerPressReplacesTheOneBefore() {
+        val p = player()
+        val seen = reported(p)
+        p.pause()
+        idle()
+        p.play()
+        idle()
+        assertEquals(listOf("pause", "play"), actions.calls)
+        // LMS was never seen paused; the last press stands, and changes are followed at once.
+        assertTrue(p.playWhenReady)
+        assertEquals(listOf(false, true), seen)
+        snapshots.value = snapshots.value.copy(status = lmsStatus(index = 2, current = track(12, 2)))
+        idle()
+        assertEquals(2, p.currentMediaItemIndex)
+    }
+
     @Test
     fun theCarsPlayRequestsGoToThePhoneWithoutAnExtraPlay() {
         val asked = mutableListOf<Pair<String, String?>>()
