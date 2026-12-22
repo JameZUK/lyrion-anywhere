@@ -2,6 +2,10 @@
 
 Dated entries, newest first.
 
+## 2026-12-22: CI: a failed download of a Gradle plugin is tried again
+
+For the second time (Android 1.19.0's release job, then `main` before 1.19.2) the Android job failed within seconds because a Gradle plugin could not be fetched for a moment; a re-run passed each time. Both Android jobs now fetch Gradle's plugins in a step of their own, tried up to four times (`tools/retry.sh`, tested by `tools/test-retry.sh`). The build and the tests are never repeated.
+
 ## 2026-12-22: Android 1.19.2: a headset's button pauses but does not resume (#81)
 
 Reported with 1.19.1: the button on a pair of Bluetooth earbuds pauses the music but does not start it again, in the app, in the background or on the lock screen, even straight after the pause. Skipping works, and so does taking an earbud out and putting it back, which sends a plain "play". So the button sends "pause" again: the headset believes the music is still playing. Two things told it so.
