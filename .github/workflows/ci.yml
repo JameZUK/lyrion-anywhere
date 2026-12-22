@@ -70,6 +70,8 @@ jobs:
         run: tools/release/test-manifest-names.sh
       - name: The download retry gives up and passes failures on
         run: tools/test-retry.sh
+      - name: The Gradle fetch sets up its mirror and says what was refused
+        run: tools/test-ci-gradle-fetch.sh
 
   web:
     runs-on: ubuntu-latest
@@ -165,11 +167,10 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           cargo ndk -t arm64-v8a --platform 29 clippy -p anywhere-mobile --lib --locked -- -D warnings
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
-      - name: Gradle and its plugins (a failed download is tried again)
-        # Twice a plugin could not be fetched for a moment and the job failed before it began.
-        # Only this fetch is repeated, never the build or the tests.
+      - name: Gradle and its plugins (from a mirror when Maven Central refuses this machine)
+        # Only this fetch is ever repeated, never the build or the tests.
         working-directory: apps/android
-        run: ../../tools/retry.sh 4 20 ./gradlew --no-configuration-cache -q help
+        run: ../../tools/ci-gradle-fetch.sh
       - name: Build, unit tests and lint (all three ABIs)
         working-directory: apps/android
         run: ./gradlew assembleDebug testDebugUnitTest lint
@@ -394,11 +395,10 @@ jobs:
           [ -n "$version" ] || { echo "no versionName in apps/android/app/build.gradle.kts" >&2; exit 1; }
           [ "$GITHUB_REF_NAME" = "android-v$version" ] || { echo "tag $GITHUB_REF_NAME doesn't match versionName $version" >&2; exit 1; }
           [ -f "docs/release-notes/android-$version.md" ] || { echo "missing docs/release-notes/android-$version.md" >&2; exit 1; }
-      - name: Gradle and its plugins (a failed download is tried again)
-        # Twice a plugin could not be fetched for a moment and the job failed before it began.
-        # Only this fetch is repeated, never the build or the tests.
+      - name: Gradle and its plugins (from a mirror when Maven Central refuses this machine)
+        # Only this fetch is ever repeated, never the build or the tests.
         working-directory: apps/android
-        run: ../../tools/retry.sh 4 20 ./gradlew --no-configuration-cache -q help
+        run: ../../tools/ci-gradle-fetch.sh
       - name: Build the unsigned APKs (universal and per ABI) and the app bundle
         working-directory: apps/android
         # No signing key exists in this job: without ANYWHERE_KEYSTORE the release build is

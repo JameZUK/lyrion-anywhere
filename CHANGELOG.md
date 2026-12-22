@@ -2,9 +2,11 @@
 
 Dated entries, newest first.
 
-## 2026-12-22: CI: a failed download of a Gradle plugin is tried again
+## 2026-12-22: CI: Gradle's downloads no longer depend on Maven Central answering
 
-For the second time (Android 1.19.0's release job, then `main` before 1.19.2) the Android job failed within seconds because a Gradle plugin could not be fetched for a moment; a re-run passed each time. Both Android jobs now fetch Gradle's plugins in a step of their own, tried up to four times (`tools/retry.sh`, tested by `tools/test-retry.sh`). The build and the tests are never repeated.
+For the third time (Android 1.19.0's release job, then `main` before and after 1.19.2) the Android job failed within seconds with "plugin not found". The plugin was there. Maven Central limits requests by address, GitHub's machines share theirs, and one of them is now and then refused (HTTP 429), which Gradle reports as "not found". Trying again from the same machine, the first attempt at a fix, was refused four times in a row.
+
+Both Android jobs now run `tools/ci-gradle-fetch.sh` first. It makes Google's public mirror of Maven Central the first place to ask, on the CI machine only: the project's own repositories, and so everyone else's builds, are unchanged. Every file is still checked against the SHA-256 in `gradle/verification-metadata.xml`, wherever it came from. If the fetch fails all the same it is tried three times, and the log then shows what the repositories really answered. The build and the tests are never repeated. Checked on GitHub with Maven Central blocked: the old way fails, the new one resolves every plugin and library.
 
 ## 2026-12-22: Android 1.19.2: a headset's button pauses but does not resume (#81)
 
